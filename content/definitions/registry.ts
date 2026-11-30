@@ -7,10 +7,11 @@ export const addComponent = defineCommand({
   params: {
     item: p.string().example("agent-prompt"),
     packageManager: p.enum(packageManagers).default("npm"),
-    registryUrl: p.url().example("https://copybook.dev/r"),
   },
   placements: ["site/docs/components"],
-  template: (t, { item, packageManager, registryUrl }) =>
-    t`${RUNNERS[packageManager]} shadcn@latest add ${registryUrl}/${item}.json`,
+  // `@copybook` is in shadcn's registry directory, so the CLI resolves it
+  // without a `registries` entry in components.json.
+  template: (t, { item, packageManager }) =>
+    t`${RUNNERS[packageManager]} shadcn@latest add @copybook/${item}`,
   title: "Add a registry component",
 });
