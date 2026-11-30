@@ -4,18 +4,19 @@ import { DownloadsChart } from "@/components/stats/downloads-chart";
 import { getStargazersCount } from "@/lib/github";
 import { getNpmStats, STATS_PACKAGES } from "@/lib/npm-stats";
 import { siteConfig } from "@/lib/shared";
-import registry from "@/registry.json";
+import { formatDay, registryItemCount, STATS } from "@/lib/stats";
 
 // npm and GitHub are asked again at most once an hour.
 export const revalidate = 3600;
 
-const TITLE = "Stats";
-const DESCRIPTION =
-  "npm downloads, releases, and GitHub stars for @copybook/core and @copybook/cli, from the public npm registry.";
+const { description: DESCRIPTION, path: PATH, title: TITLE } = STATS;
 
 // A segment's openGraph replaces the root layout's, so repeat siteName.
 export const metadata: Metadata = {
-  alternates: { canonical: "/stats" },
+  alternates: {
+    canonical: PATH,
+    types: { "text/markdown": `${PATH}.md` },
+  },
   description: DESCRIPTION,
   openGraph: {
     description: DESCRIPTION,
@@ -23,7 +24,7 @@ export const metadata: Metadata = {
     siteName: siteConfig.name,
     title: `${siteConfig.name} ${TITLE.toLowerCase()}`,
     type: "website",
-    url: "/stats",
+    url: PATH,
   },
   title: TITLE,
 };
@@ -33,12 +34,6 @@ const COMPACT = new Intl.NumberFormat("en-US", {
   notation: "compact",
 });
 const EXACT = new Intl.NumberFormat("en-US");
-const DAY_LONG = new Intl.DateTimeFormat("en-US", {
-  day: "numeric",
-  month: "long",
-  timeZone: "UTC",
-  year: "numeric",
-});
 
 const compact = (value: number | null) =>
   value === null ? "—" : COMPACT.format(value);
@@ -119,7 +114,7 @@ const StatsPage = async () => {
             <h2 className="sr-only">Summary</h2>
             <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
               <StatTile
-                detail={`since ${DAY_LONG.format(new Date(`${stats.firstPublishedDay}T00:00:00Z`))}`}
+                detail={`since ${formatDay(stats.firstPublishedDay)}`}
                 label="Downloads"
                 title={exact(stats.totalDownloads)}
                 value={compact(stats.totalDownloads)}
@@ -139,7 +134,7 @@ const StatsPage = async () => {
               <StatTile
                 detail="in the registry"
                 label="Components"
-                value={EXACT.format(registry.items.length)}
+                value={EXACT.format(registryItemCount)}
               />
               <StatTile
                 label="Stars"
