@@ -12,6 +12,11 @@ const nextConfig: NextConfig = {
         destination: "/llms.mdx/docs/:path*/content.md",
         source: "/docs/:path*.md",
       },
+      // And the stats page at `/stats.md`.
+      {
+        destination: "/llms.mdx/stats/content.md",
+        source: "/stats.md",
+      },
     ]),
   transpilePackages: ["@copybook/example-acme"],
 };
