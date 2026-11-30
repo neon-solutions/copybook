@@ -1,11 +1,11 @@
 ---
 title: Overview
-description: shadcn components that render definitions, installed with shadcn add.
+description: shadcn components that render definitions, installed with shadcn add @copybook.
 metaTitle: shadcn components for snippets and prompts
 metaDescription: "Agent Prompt, Code Variants, and Command Tabs: shadcn components that render Copybook definitions. Install them with shadcn add, then restyle the code."
 ---
 
-The components are distributed as a [shadcn registry](https://ui.shadcn.com/docs/registry). You own the code, so restyle it to match your product.
+The components are distributed as a [shadcn registry](https://ui.shadcn.com/docs/registry), listed in shadcn's [registry directory](https://ui.shadcn.com/docs/directory) as `@copybook`. Install one by name, such as `npx shadcn@latest add @copybook/agent-prompt`, with no setup in `components.json`. The full URL, `https://copybook.dev/r/agent-prompt.json`, works too. You own the code, so restyle it to match your product.
 
 Each component takes a `Rendered` tree, not a definition. Call `render()` on the server and pass the result to the component. Only the variants you show reach the browser, and the tree is plain JSON.
 

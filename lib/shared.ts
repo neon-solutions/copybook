@@ -19,8 +19,6 @@ export const siteConfig = {
   url: process.env.NEXT_PUBLIC_SITE_URL ?? defaultSiteUrl,
 } as const;
 
-export const registryUrl = `${siteConfig.url}/r`;
-
 export const gitConfig = {
   branch: "main",
   repo: "copybook",

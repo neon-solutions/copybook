@@ -12,7 +12,7 @@ import {
 import { addComponent } from "@/content/definitions/registry";
 import { optionsMarkdown } from "@/lib/catalog";
 
-import { docsRoute, registryUrl, siteConfig } from "./shared";
+import { docsRoute, siteConfig } from "./shared";
 
 const docs = defineDocs({
   dir: "content/docs",
@@ -87,7 +87,7 @@ const toAgentMarkdown = (markdown: string, url: string) =>
   markdown
     .replaceAll(INSTALL_COMMAND, (tag) => {
       const [, item = ""] = tag.split('"');
-      return fence("bash", toText(render(addComponent, { item, registryUrl })));
+      return fence("bash", toText(render(addComponent, { item })));
     })
     .replaceAll(CALLOUT, calloutToQuote)
     .replaceAll(CLI_OPTIONS, (tag) => {
