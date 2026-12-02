@@ -7,6 +7,7 @@ import { LabsMenu } from "@/components/neon-labs/labs-menu";
 import { NeonMarkLink } from "@/components/neon-labs/neon-mark-link";
 import { NEON_LABS_PROJECTS } from "@/components/neon-labs/projects";
 import type { LabsProjectId } from "@/components/neon-labs/projects";
+import { useHoverMenu } from "@/components/neon-labs/use-hover-menu";
 import { cn } from "@/lib/utils";
 
 /**
@@ -24,6 +25,7 @@ export const NeonLabsLockup = ({
   homeHref?: string;
 }) => {
   const lockup = useRef<HTMLDivElement>(null);
+  const menu = useHoverMenu();
   const project = NEON_LABS_PROJECTS.find((entry) => entry.id === current);
   if (!project) {
     return null;
@@ -33,7 +35,8 @@ export const NeonLabsLockup = ({
     <div className={cn("flex items-center gap-3", className)} ref={lockup}>
       <NeonMarkLink container={lockup} />
       <span aria-hidden="true" className="labs-divider" />
-      <div className="flex items-center gap-1">
+      {/* Resting on the project name or the chevron opens the menu. */}
+      <div className="flex items-center gap-1" {...menu.hoverProps}>
         <Link
           className="text-foreground focus-visible:ring-ring/50 flex items-center gap-2 rounded-sm whitespace-nowrap outline-none focus-visible:ring-2"
           href={homeHref}
@@ -41,7 +44,15 @@ export const NeonLabsLockup = ({
           {project.mark("size-5")}
           <span className="text-nav font-medium">{project.name}</span>
         </Link>
-        <LabsMenu anchor={lockup} current={current} homeHref={homeHref} />
+        <LabsMenu
+          anchor={lockup}
+          current={current}
+          homeHref={homeHref}
+          hoverProps={menu.hoverProps}
+          onOpenChange={menu.handleOpenChange}
+          open={menu.open}
+          returnFocus={menu.returnFocus}
+        />
       </div>
     </div>
   );
