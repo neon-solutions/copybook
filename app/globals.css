@@ -209,7 +209,7 @@
   --landing-shadow-button:
     rgb(0 0 0 / 0.03) 0 7px 3px 0, rgb(0 0 0 / 0.25) 0 4px 4px 0;
   --landing-shadow-window:
-    rgb(0 0 0 / 0.4) 0 4px 40px 8px, rgb(0 0 0 / 0.8) 0 0 0 0.5px,
+    rgb(0 0 0 / 0.4) 0 4px 40px 8px, var(--border) 0 0 0 1px,
     rgb(255 255 255 / 0.3) 0 0.5px 0 0 inset;
 
   color-scheme: dark;
