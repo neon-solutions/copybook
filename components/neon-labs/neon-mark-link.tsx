@@ -80,6 +80,8 @@ export const NeonMarkLink = ({
             aria-label="Neon"
             className="text-foreground focus-visible:ring-ring/50 rounded-sm transition-opacity outline-none hover:opacity-80 focus-visible:ring-2"
             href={NEON_LABS.neonUrl}
+            rel="noopener noreferrer"
+            target="_blank"
           >
             <NeonMark className="size-4.5" />
           </a>
