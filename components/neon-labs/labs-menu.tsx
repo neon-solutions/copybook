@@ -3,7 +3,7 @@
 import { Menu } from "@base-ui/react/menu";
 import { ArrowUpRightIcon, CaretDownIcon } from "@phosphor-icons/react";
 import Link from "next/link";
-import type { RefObject } from "react";
+import type { PointerEventHandler, RefObject } from "react";
 
 import { NEON_LABS, NEON_LABS_PROJECTS } from "@/components/neon-labs/projects";
 import type { LabsProjectId } from "@/components/neon-labs/projects";
@@ -18,13 +18,27 @@ export const LabsMenu = ({
   anchor,
   current,
   homeHref,
+  hoverProps,
+  onOpenChange,
+  open,
+  returnFocus,
 }: {
   /** The lockup, so the menu lines up with its left edge. */
   anchor: RefObject<HTMLElement | null>;
   current: LabsProjectId;
   homeHref: string;
+  /** Keeps a hover-opened menu open while the pointer is over it. */
+  hoverProps: {
+    onPointerEnter: PointerEventHandler;
+    onPointerLeave: PointerEventHandler;
+  };
+  onOpenChange: (open: boolean, details: Menu.Root.ChangeEventDetails) => void;
+  open: boolean;
+  /** Whether closing returns focus to the chevron. */
+  returnFocus: () => boolean;
 }) => (
-  <Menu.Root>
+  // Not modal, so the page stays scrollable and moving away can close it.
+  <Menu.Root modal={false} onOpenChange={onOpenChange} open={open}>
     <Menu.Trigger
       aria-label={`${NEON_LABS.name} projects`}
       className="group text-muted-foreground hover:text-foreground hover:bg-accent focus-visible:ring-ring/50 data-popup-open:text-foreground inline-flex size-6 items-center justify-center rounded-md transition-colors outline-none focus-visible:ring-2"
@@ -44,7 +58,11 @@ export const LabsMenu = ({
         side="bottom"
         sideOffset={14}
       >
-        <Menu.Popup className="bg-popover text-popover-foreground border-border w-72 origin-(--transform-origin) rounded-lg border p-1.5 font-normal shadow-md transition-all duration-150 outline-none data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0">
+        <Menu.Popup
+          {...hoverProps}
+          finalFocus={returnFocus}
+          className="bg-popover text-popover-foreground border-border w-72 origin-(--transform-origin) rounded-lg border p-1.5 font-normal shadow-md transition-all duration-150 outline-none data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0"
+        >
           <Menu.Group>
             <Menu.GroupLabel className="eyebrow px-2 pt-1.5 pb-1">
               {NEON_LABS.name}
