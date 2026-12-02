@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useRef } from "react";
 
 import { LabsMenu } from "@/components/neon-labs/labs-menu";
-import { NeonMark } from "@/components/neon-labs/marks";
-import { NEON_LABS, NEON_LABS_PROJECTS } from "@/components/neon-labs/projects";
+import { NeonMarkLink } from "@/components/neon-labs/neon-mark-link";
+import { NEON_LABS_PROJECTS } from "@/components/neon-labs/projects";
 import type { LabsProjectId } from "@/components/neon-labs/projects";
 import { cn } from "@/lib/utils";
 
@@ -31,13 +31,7 @@ export const NeonLabsLockup = ({
 
   return (
     <div className={cn("flex items-center gap-3", className)} ref={lockup}>
-      <a
-        aria-label="Neon"
-        className="text-foreground focus-visible:ring-ring/50 rounded-sm transition-opacity outline-none hover:opacity-80 focus-visible:ring-2"
-        href={NEON_LABS.neonUrl}
-      >
-        <NeonMark className="size-4.5" />
-      </a>
+      <NeonMarkLink container={lockup} />
       <span aria-hidden="true" className="labs-divider" />
       <div className="flex items-center gap-1">
         <Link
