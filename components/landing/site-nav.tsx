@@ -2,11 +2,12 @@ import { GitHubLink } from "@/components/landing/github-link";
 import { LinkButton } from "@/components/landing/primitives";
 import { NeonLabsLockup } from "@/components/neon-labs/labs-lockup";
 
+/** A full-width bar with a hairline under it, like neon.com's header. */
 export const SiteNav = () => (
-  <header className="fixed inset-x-0 top-4 z-40 px-4">
+  <header className="bg-background border-border fixed inset-x-0 top-0 z-40 border-b">
     <nav
       aria-label="Main"
-      className="glass border-border max-w-page mx-auto flex h-12 items-center justify-between gap-6 rounded-lg border pr-1.5 pl-4"
+      className="flex h-14 items-center justify-between gap-6 px-5 md:px-8"
     >
       <NeonLabsLockup current="copybook" />
       <div className="flex items-center gap-1">

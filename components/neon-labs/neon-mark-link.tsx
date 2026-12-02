@@ -94,7 +94,7 @@ export const NeonMarkLink = ({
           anchor={container}
           className="isolate z-50"
           side="bottom"
-          sideOffset={14}
+          sideOffset={16}
         >
           <ContextMenu.Popup className="bg-popover text-popover-foreground border-border w-60 origin-(--transform-origin) rounded-lg border p-1.5 font-normal shadow-md transition-all duration-150 outline-none data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0">
             <ContextMenu.Item
