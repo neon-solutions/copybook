@@ -56,7 +56,7 @@ export const LabsMenu = ({
         anchor={anchor}
         className="isolate z-50"
         side="bottom"
-        sideOffset={14}
+        sideOffset={16}
       >
         <Menu.Popup
           {...hoverProps}
@@ -87,7 +87,7 @@ export const LabsMenu = ({
                     <span className="flex items-center gap-1.5 text-sm font-medium">
                       {project.name}
                       {isCurrent ? (
-                        <span className="bg-muted text-muted-foreground rounded px-1.5 py-px text-xs font-normal">
+                        <span className="bg-muted text-muted-foreground rounded-sm px-1.5 py-px text-xs font-normal">
                           Current
                         </span>
                       ) : (

@@ -98,7 +98,7 @@ const StatsPage = async () => {
           {STATS_PACKAGES.map((name, index) => (
             <span key={name}>
               {index > 0 ? " and " : null}
-              <code className="bg-muted rounded px-1.5 py-0.5 text-sm">
+              <code className="bg-muted rounded-sm px-1.5 py-0.5 text-sm">
                 {name}
               </code>
             </span>
