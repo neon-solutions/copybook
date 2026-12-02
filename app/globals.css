@@ -42,6 +42,7 @@
   /* The Neon Labs divider: the hero's green, a step darker on white. */
   --labs-divider: #00a36c;
   --labs-divider-glow: rgb(0 163 108 / 0.25);
+  --labs-divider-glow-lit: rgb(0 163 108 / 0.45);
   /* Neon's logo green, per neon.com/brand, for light and dark backgrounds. */
   --neon-logo: #37c38f;
 }
@@ -49,6 +50,7 @@
 .dark {
   --labs-divider: #00e599;
   --labs-divider-glow: rgb(0 229 153 / 0.45);
+  --labs-divider-glow-lit: rgb(0 229 153 / 0.7);
   --neon-logo: #34d59a;
   --background: oklch(0.153 0.006 107.1);
   --foreground: oklch(0.988 0.003 106.5);
@@ -279,7 +281,16 @@
   flex-shrink: 0;
   height: 20px;
   opacity: 0.8;
+  transition:
+    filter 200ms ease,
+    opacity 200ms ease;
   width: 1px;
+}
+
+/* A little brighter while the pointer is on the lockup. */
+@utility labs-divider-lit {
+  filter: drop-shadow(0 0 5px var(--labs-divider-glow-lit));
+  opacity: 1;
 }
 
 @utility glass {

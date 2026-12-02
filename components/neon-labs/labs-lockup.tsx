@@ -32,9 +32,15 @@ export const NeonLabsLockup = ({
   }
 
   return (
-    <div className={cn("flex items-center gap-3", className)} ref={lockup}>
+    <div
+      className={cn("group/labs flex items-center gap-3", className)}
+      ref={lockup}
+    >
       <NeonMarkLink container={lockup} />
-      <span aria-hidden="true" className="labs-divider" />
+      <span
+        aria-hidden="true"
+        className="labs-divider group-hover/labs:labs-divider-lit"
+      />
       {/* Resting on the project name or the chevron opens the menu. */}
       <div className="flex items-center gap-1" {...menu.hoverProps}>
         <Link
