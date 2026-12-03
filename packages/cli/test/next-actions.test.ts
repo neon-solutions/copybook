@@ -86,6 +86,17 @@ describe(nextActions, () => {
   });
 
   it("sends failed criteria to the prompts, and errors to the setup", () => {
+    // A session that didn't finish gets placeholder assertions, not verdicts.
+    const unjudged = trial({
+      assertions: [
+        {
+          message: "not judged: the session didn't complete",
+          name: "Deploys",
+          passed: false,
+        },
+      ],
+      error: "Gauge session failed (error)",
+    });
     const evals: EvalReport = {
       costUsd: 0,
       finishedAt: "",
@@ -103,6 +114,11 @@ describe(nextActions, () => {
             passed: true,
           }),
         ]),
+        failedEval("prompt.unfinished", [unjudged]),
+        failedEval("prompt.mixed", [
+          unjudged,
+          trial({ assertions: [{ name: "Deploys", passed: false }] }),
+        ]),
       ],
       runId: "test",
       startedAt: "",
@@ -111,8 +127,17 @@ describe(nextActions, () => {
     expect(
       actions.map((action) => [action.code, action.ids, action.safe])
     ).toStrictEqual([
-      ["review-evals", ["prompt.weak"], true],
-      ["fix-eval-errors", ["prompt.judge-401", "prompt.rejected"], false],
+      ["review-evals", ["prompt.weak", "prompt.mixed"], true],
+      [
+        "fix-eval-errors",
+        [
+          "prompt.judge-401",
+          "prompt.rejected",
+          "prompt.unfinished",
+          "prompt.mixed",
+        ],
+        false,
+      ],
     ]);
   });
 });

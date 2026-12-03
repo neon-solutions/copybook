@@ -37,11 +37,17 @@ const hitError = (result: EvalResults[number]) =>
   result.reason !== undefined ||
   result.trials.some((trial) => trial.error !== undefined);
 
-/** A failed eval where a criterion failed, or that failed with no error to blame. */
+/**
+ * A failed eval where a judged criterion failed, or that failed with no
+ * error to blame. A trial with an error wasn't fully judged, so its failed
+ * assertions, such as "not judged: the session didn't complete", don't count.
+ */
 const failedOnPrompt = (result: EvalResults[number]) =>
   !hitError(result) ||
-  result.trials.some((trial) =>
-    trial.assertions.some((assertion) => !assertion.passed)
+  result.trials.some(
+    (trial) =>
+      trial.error === undefined &&
+      trial.assertions.some((assertion) => !assertion.passed)
   );
 
 const cli = (argv: string[]) => ({
