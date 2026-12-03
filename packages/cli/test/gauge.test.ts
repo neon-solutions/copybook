@@ -17,6 +17,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { selectSpecs } from "../src/commands/eval";
 import { defineEval } from "../src/eval/define";
 import type { EvalSpec, GaugeEvalOptions } from "../src/eval/define";
+import { parseJsonOutput } from "../src/eval/gauge/cli";
 import {
   editFlags,
   evalSetName,
@@ -76,9 +77,11 @@ interface FakeGauge {
  */
 const fakeGauge = async ({
   failSessions = false,
+  hostedError = null,
   runtime = "runtime-ready.json",
 }: {
   failSessions?: boolean;
+  hostedError?: string | null;
   runtime?: string;
 } = {}): Promise<FakeGauge> => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "copybook-fake-gauge-"));
@@ -93,6 +96,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const state = ${JSON.stringify(state)};
 const failSessions = ${JSON.stringify(failSessions)};
+const hostedError = ${JSON.stringify(hostedError)};
 const args = process.argv.slice(2);
 fs.appendFileSync(path.join(state, "calls.log"), JSON.stringify(args) + "\\n");
 const out = (value) => process.stdout.write(JSON.stringify(value, null, 2));
@@ -168,7 +172,7 @@ if (has("run", "wait")) {
     id: "hr_" + index, judge: { status: "COMPLETED" }, model: "default",
     result: index === 0 ? "PASSED" : "QUALITY_FAILED", status: "COMPLETED",
   }));
-  out({ batches: [{ id: "b_1", runs }], error: null, id: "req_1", result: "QUALITY_FAILED", settled: true, status: "COMPLETED" });
+  out({ batches: [{ id: "b_1", runs }], error: hostedError, id: "req_1", result: "QUALITY_FAILED", settled: true, status: "COMPLETED" });
   process.exit(0);
 }
 if (has("run", "--eval")) {
@@ -269,7 +273,9 @@ describe("a local Gauge run", () => {
     ]);
     const [claude] = report.results;
     expect(claude).toMatchObject({
-      agentVersion: "gauge 0.35.0, default model, judged by test-judge",
+      agentVersion: expect.stringMatching(
+        /^gauge 0\.35\.0, default model, judged by test-judge, spec [0-9a-f]{8}$/u
+      ),
       engine: "gauge",
       passRate: 1,
       threshold: 0.5,
@@ -504,8 +510,8 @@ describe("Gauge engine", () => {
       ],
       gaugeRunId: "hr_0",
     });
-    expect(report.results[0]?.agentVersion).toBe(
-      "gauge 0.35.0, default model, hosted"
+    expect(report.results[0]?.agentVersion).toMatch(
+      /^gauge 0\.35\.0, default model, hosted, spec [0-9a-f]{8}$/u
     );
     const calls = await gauge.calls();
     expect(calls.some((call) => call.includes("inspect"))).toBeFalsy();
@@ -606,6 +612,70 @@ describe(editFlags, () => {
       "site/docs/components",
       "--clear-repo",
     ]);
+  });
+});
+
+describe("review fixes", () => {
+  it("reruns a prompt whose criteria changed, even when its text didn't", async () => {
+    const gauge = await fakeGauge();
+    const historyDir = await mkdtemp(
+      path.join(os.tmpdir(), "copybook-gauge-history-")
+    );
+    const first = await runEvals(
+      [gaugeTarget({ agents: ["claude-code"] })],
+      options(gauge, { historyDir })
+    );
+    await Promise.all(
+      first.results.map((result) =>
+        appendHistory(historyDir, result, { date: "2026-12-03", runId: "a" })
+      )
+    );
+    const second = await runEvals(
+      [
+        gaugeTarget({
+          agents: ["claude-code"],
+          criteria: [{ name: "Deploys", rubric: "Reports the deploy URL." }],
+        }),
+      ],
+      options(gauge, { historyDir })
+    );
+    expect(second.results[0]?.status).toBe("pass");
+  });
+
+  it("fails a prompt when Gauge reports an error, even if its runs passed", async () => {
+    const gauge = await fakeGauge({ hostedError: "Gauge lost a session." });
+    const report = await runEvals(
+      [gaugeTarget({ agents: ["claude-code"], trials: 1 })],
+      options(gauge, { gauge: { command: gauge.command, hosted: true } })
+    );
+    expect(report.results[0]).toMatchObject({
+      passRate: 1,
+      reason: "Gauge lost a session.",
+      status: "fail",
+    });
+  });
+
+  it("skips progress lines that look like JSON before Gauge's output", () => {
+    expect(
+      parseJsonOutput('Pulling image...\n[warn] slow network\n{"ready":true}')
+    ).toStrictEqual({ ready: true });
+  });
+
+  it("rejects an unknown engine instead of running it as Copybook's", () => {
+    expect(() =>
+      defineEval(prompt, {
+        agents: ["claude-code"],
+        criteria,
+        engine: "gaguge",
+      } as unknown as Parameters<typeof defineEval>[1])
+    ).toThrow('engine "gaguge". Use "copybook" or "gauge".');
+  });
+
+  it("runs nothing, rather than refusing, when no evals are selected locally", () => {
+    expect(selectSpecs([], "gauge", false)).toStrictEqual({
+      engineWarnings: [],
+      specs: [],
+    });
   });
 });
 

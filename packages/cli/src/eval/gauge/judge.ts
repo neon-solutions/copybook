@@ -32,7 +32,10 @@ export interface JudgeRun {
   error?: string;
 }
 
-/** A coding agent that grades a recorded run. It gets no tools: it only reads. */
+/**
+ * A coding agent that grades a recorded run from its transcript. It gets as
+ * few tools as its CLI allows, and runs in an empty directory.
+ */
 export interface Judge {
   available: () => Promise<boolean>;
   model?: string;
@@ -282,8 +285,9 @@ interface ClaudeResult {
 }
 
 /**
- * Claude Code in print mode with every tool disabled, so it can only read
- * the prompt and answer. It uses your login or `ANTHROPIC_API_KEY`.
+ * Claude Code in print mode with its built-in tools disabled and no MCP
+ * servers, so it can only read the prompt and answer. It uses your login
+ * or `ANTHROPIC_API_KEY`.
  */
 export const claudeJudge = (model?: string): Judge => ({
   available: () => hasCommand("claude"),
@@ -298,6 +302,8 @@ export const claudeJudge = (model?: string): Judge => ({
         "json",
         "--tools",
         "",
+        // `--tools ""` covers built-in tools only; load no MCP servers either.
+        "--strict-mcp-config",
         "--no-session-persistence",
         "--json-schema",
         JSON.stringify(VERDICT_SCHEMA),
@@ -335,8 +341,10 @@ export const claudeJudge = (model?: string): Judge => ({
 });
 
 /**
- * Codex in a read-only sandbox, answering in the verdict schema. It uses your
- * ChatGPT login or `OPENAI_API_KEY`.
+ * Codex in its read-only sandbox, answering in the verdict schema. Codex
+ * has no switch to drop its tools, so unlike the Claude judge it can still
+ * read files and run read-only commands; it runs in an empty directory.
+ * It uses your ChatGPT login or `OPENAI_API_KEY`.
  */
 export const codexJudge = (model?: string): Judge => ({
   available: () => hasCommand("codex"),

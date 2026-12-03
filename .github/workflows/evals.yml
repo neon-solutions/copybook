@@ -77,8 +77,15 @@ jobs:
         run: |
           git add evals
           if git diff --cached --quiet; then exit 0; fi
-          git -c user.name="github-actions[bot]" -c user.email="github-actions[bot]@users.noreply.github.com" commit -m "chore(evals) record results for ${GITHUB_SHA::7}"
-          git push origin HEAD:copybook-results
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(evals) record results for ${GITHUB_SHA::7}"
+          # The Gauge job writes the same branch, so retry after rebasing.
+          for attempt in 1 2 3 4 5; do
+            git push origin HEAD:copybook-results && exit 0
+            git pull --rebase origin copybook-results
+          done
+          exit 1
 
   gauge:
     name: Gauge evals
@@ -142,7 +149,12 @@ jobs:
         run: |
           git add evals-gauge
           if git diff --cached --quiet; then exit 0; fi
-          git -c user.name="github-actions[bot]" -c user.email="github-actions[bot]@users.noreply.github.com" commit -m "chore(evals) record Gauge results for ${GITHUB_SHA::7}"
-          # The Copybook-engine job may have pushed first.
-          git pull --rebase origin copybook-results || true
-          git push origin HEAD:copybook-results
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(evals) record Gauge results for ${GITHUB_SHA::7}"
+          # The Copybook-engine job writes the same branch, so retry after rebasing.
+          for attempt in 1 2 3 4 5; do
+            git push origin HEAD:copybook-results && exit 0
+            git pull --rebase origin copybook-results
+          done
+          exit 1

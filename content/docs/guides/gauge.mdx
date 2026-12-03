@@ -21,6 +21,7 @@ Paste this into your coding agent. It installs Gauge, writes an eval for each pr
 - Node 22.13 or later.
 - The Gauge CLI: `npm i -g @withgauge/cli`, then `gauge local runtime pull` for the runtime image.
 - A login for the agents you evaluate: a Claude Code login, `ANTHROPIC_API_KEY`, or `CLAUDE_CODE_OAUTH_TOKEN` for Claude Code, and a Codex login or `OPENAI_API_KEY` for Codex.
+- A judge, installed and signed in on this machine. It's Claude Code unless you set `gauge.judge`. With only Codex, set `gauge: { judge: "codex" }` in `copybook.config.ts` and use `agents: ["codex"]`.
 
 Copybook runs `gauge init --local` in the project root the first time, if there's no Gauge workspace yet. Add `.gauge/` to `.gitignore`: it's Gauge's private local state, with every run's transcript.
 
@@ -89,9 +90,10 @@ The agent in Gauge sees only the prompt, the inputs, and its starting directory.
 npx copybook eval --engine gauge
 ```
 
-Gauge evals run on your machine, without `CI=true` or `--unsafe-local`. Each agent runs in a Docker container, and Copybook's judge runs your Claude Code or Codex with every tool turned off, so it only reads the transcript. Set `gauge.judge` to choose which one judges.
+Gauge evals run on your machine, without `CI=true` or `--unsafe-local`. Each agent runs in a Docker container. Copybook's judge then reads the transcript in an empty directory: Claude Code runs with its built-in tools off and no MCP servers, and Codex runs in its read-only sandbox, where it can still read files but not change them. Set `gauge.judge` to choose which one judges.
 
-- `--engine gauge` runs only Gauge evals, and `--engine copybook` only Copybook's. Without `--engine`, outside CI, Copybook-engine evals are skipped with a warning and Gauge evals run.
+- `--engine gauge` runs only Gauge evals, and `--engine copybook` only Copybook's, which still need CI or `--unsafe-local`.
+- Without `--engine`, outside CI, Gauge evals run and Copybook-engine evals are skipped with a warning. If the project has only Copybook-engine evals, the command stops with exit code 2 instead, as it always has. With `--unsafe-local`, both engines run.
 - `--hosted` runs on hosted Gauge instead, where Gauge judges the runs. It needs a Gauge account (`gauge auth login` or `GAUGE_API_TOKEN`) and uses Gauge credits.
 - `--only`, `--agent`, `--trials`, `--budget-usd`, `--changed`, `--base`, `--history-dir`, `--force`, and `--json` work the same as for any eval.
 
@@ -135,14 +137,16 @@ Local runs stay on your machine, in `.gauge/` and `.copybook/`. Credentials are 
 
 ## Troubleshooting
 
-A Gauge eval that can't run is skipped, not failed, and the exit code stays 0.
+Copybook checks these before it starts any run. When one fails, the Gauge evals are skipped, not failed, and the exit code stays 0:
 
 | Reason | Fix |
 | --- | --- |
 | The Gauge CLI isn't installed | `npm i -g @withgauge/cli` |
 | Docker isn't running | Start Docker Desktop, or the Docker daemon. |
 | The Gauge runtime isn't pulled | `gauge local runtime pull` |
-| No login for an agent | Sign in to Claude Code or Codex, or set its API key. |
+| The judge isn't installed | Install Claude Code, or set `gauge.judge` to `codex`. |
+
+Problems that show up once runs start fail the eval, and the exit code is 1. A missing agent login is the common one: the session ends early, and its trial reports Gauge's message, such as "No Claude Code login found". Sign in to Claude Code or Codex, or set its API key, then rerun.
 
 ## In CI
 

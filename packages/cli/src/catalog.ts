@@ -55,7 +55,7 @@ export const COMMAND_META = {
     ],
     json: true,
     notes:
-      "Copybook-engine evals run agents with their permission prompts bypassed, in a directory that isn't isolated, so they refuse to run unless CI=true or --unsafe-local is set. Gauge evals (--engine gauge) run agents in Docker and judge them with a tool-less agent, so they also run locally; ask first, since they use credits or a subscription.",
+      "Copybook-engine evals run agents with their permission prompts bypassed, in a directory that isn't isolated, so they refuse to run unless CI=true or --unsafe-local is set. Gauge evals (--engine gauge) run agents in Docker and judge them from their transcripts, with Claude Code's tools and MCP servers off or Codex's read-only sandbox, so they also run locally; ask first, since they use credits or a subscription.",
   },
   init: {
     agent: "ask",

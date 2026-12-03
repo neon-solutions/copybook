@@ -72,7 +72,10 @@ export const selectSpecs = (
     return { engineWarnings: [], specs };
   }
   const local = specs.filter((spec) => engineOf(spec) === "gauge");
-  if (local.length === 0) {
+  // Refuse when nothing Gauge is left, as before engines existed, except
+  // for `--engine gauge` in a project with no Gauge evals: that's not a
+  // safety problem, so it just runs nothing.
+  if (local.length === 0 && (specs.length > 0 || engine === undefined)) {
     throw new CopybookError("EVAL_OUTSIDE_CI", UNSAFE_MESSAGE);
   }
   const skipped = specs.length - local.length;

@@ -98,12 +98,20 @@ const evalSection = (
   entries: readonly ManifestEntry[],
   evals: readonly EvalResult[]
 ) => {
-  const ids = new Set(entries.map((entry) => entry.id));
-  const results = evals.filter((result) => ids.has(result.id));
+  const hashes = new Map(entries.map((entry) => [entry.id, entry.hash]));
+  const results = evals.filter((result) => hashes.has(result.id));
+  // A result recorded before the prompt last changed says nothing about
+  // this version, so it's labeled rather than passed off as current.
+  const stale = (result: EvalResult) => {
+    const hash = hashes.get(result.id);
+    return Boolean(result.contentHash && hash && result.contentHash !== hash);
+  };
   if (results.length === 0) {
     return [];
   }
-  const failures = results.flatMap(evalFailures);
+  const failures = results
+    .filter((result) => !stale(result))
+    .flatMap(evalFailures);
   return [
     "",
     "### Agent evals",
@@ -112,7 +120,7 @@ const evalSection = (
     "| --- | --- | --- | --- | --- |",
     ...results.map(
       (result) =>
-        `| \`${result.id}\` | ${agentName(result)} | ${engineName(result)} | ${result.trials.length > 0 ? `${percent(result.passRate)} of ${result.trials.length}, needs ${percent(result.threshold)}` : "—"} | ${EVAL_ICONS[result.status]}${result.reason ? ` (${escapeCell(result.reason)})` : ""} |`
+        `| \`${result.id}\` | ${agentName(result)} | ${engineName(result)} | ${result.trials.length > 0 ? `${percent(result.passRate)} of ${result.trials.length}, needs ${percent(result.threshold)}` : "—"} | ${EVAL_ICONS[result.status]}${result.reason ? ` (${escapeCell(result.reason)})` : ""}${stale(result) ? " · from an earlier version of this prompt" : ""} |`
     ),
     ...(failures.length > 0 ? ["", "**What failed**", "", ...failures] : []),
   ];

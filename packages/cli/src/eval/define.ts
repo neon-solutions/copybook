@@ -247,12 +247,20 @@ export const defineEval = <S extends ParamsShape, V = undefined>(
   /** The prompt, or its id, such as a Markdown prompt's `site.prompts.setup`. */
   prompt: PromptDefinition<S> | string,
   options: NoInfer<EvalOptions<S, V>> & { fixture?: Fixture<V> }
-): EvalSpec =>
-  Object.freeze({
+): EvalSpec => {
+  const id = typeof prompt === "string" ? prompt : prompt.id;
+  const { engine } = options as { engine?: unknown };
+  if (engine !== undefined && engine !== "copybook" && engine !== "gauge") {
+    throw new Error(
+      `The eval for "${id}" has engine ${JSON.stringify(engine)}. Use "copybook" or "gauge".`
+    );
+  }
+  return Object.freeze({
     [EVAL]: true as const,
-    id: typeof prompt === "string" ? prompt : prompt.id,
+    id,
     options: options as EvalOptions<ParamsShape, unknown>,
   });
+};
 
 export const isEvalSpec = (value: unknown): value is EvalSpec =>
   typeof value === "object" && value !== null && EVAL in value;

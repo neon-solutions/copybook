@@ -25,6 +25,8 @@ export interface TrialRecord {
 }
 
 export interface RunContext {
+  /** Stop starting launches once `spent` reaches this. */
+  budgetUsd?: number;
   cli: GaugeCli;
   jobs: ReadonlyMap<string, GaugeJob>;
   judge?: Judge;
@@ -122,6 +124,9 @@ const failLaunch = (
     outcome.errors.set(jobKey(launch.id, agent), message);
   }
 };
+
+const overBudget = (context: RunContext) =>
+  context.budgetUsd !== undefined && context.spent.value >= context.budgetUsd;
 
 const jobFor = (
   context: RunContext,
@@ -379,6 +384,10 @@ export const runLocal = async (
     ? ["--runtime-image", context.runtimeImage]
     : [];
   for (const launch of launches) {
+    if (overBudget(context)) {
+      failLaunch(outcome, launch, "budget exhausted before this prompt ran");
+      continue;
+    }
     let batch: LocalBatch | undefined;
     try {
       batch = await context.cli.json<LocalBatch>(
@@ -480,6 +489,10 @@ export const runHosted = async (
 ): Promise<RunOutcome> => {
   const outcome: RunOutcome = { errors: new Map(), records: new Map() };
   for (const launch of launches) {
+    if (overBudget(context)) {
+      failLaunch(outcome, launch, "budget exhausted before this prompt ran");
+      continue;
+    }
     await runHostedLaunch(context, outcome, launch).catch((error: unknown) => {
       failLaunch(outcome, launch, errorMessage(error));
     });

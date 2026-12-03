@@ -65,23 +65,26 @@ export const gaugeEnv = (settings: Pick<GaugeSettings, "telemetry">) => {
   return env;
 };
 
-/** The last top-level JSON value in `text`, ignoring anything printed before it. */
+/**
+ * The JSON value in `text`, skipping any progress or warning lines printed
+ * before it. Tries each line that opens with `{` or `[`, from the first.
+ */
 export const parseJsonOutput = <T>(text: string): T => {
   const trimmed = text.trim();
-  try {
-    return JSON.parse(trimmed) as T;
-  } catch {
-    const start = Math.min(
-      ...["{", "["]
-        .map((open) => trimmed.indexOf(`\n${open}`))
-        .filter((index) => index >= 0)
-        .map((index) => index + 1)
-    );
-    if (Number.isFinite(start)) {
-      return JSON.parse(trimmed.slice(start)) as T;
+  const starts = [0];
+  for (const [index, char] of [...trimmed].entries()) {
+    if ((char === "{" || char === "[") && trimmed[index - 1] === "\n") {
+      starts.push(index);
     }
-    throw new Error(`Gauge didn't print JSON: ${trimmed.slice(0, 200)}`);
   }
+  for (const start of starts) {
+    try {
+      return JSON.parse(trimmed.slice(start)) as T;
+    } catch {
+      // Not JSON from here; try the next line.
+    }
+  }
+  throw new Error(`Gauge didn't print JSON: ${trimmed.slice(0, 200)}`);
 };
 
 const failure = (args: readonly string[], result: ExecResult) => {

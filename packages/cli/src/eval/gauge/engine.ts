@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -56,6 +57,20 @@ interface Job {
 }
 
 const DEFAULT_TIMEOUT_MS = 15 * 60_000;
+const FINGERPRINT_LENGTH = 8;
+
+/** A short hash of what Gauge is asked to judge, beyond the prompt text. */
+const specFingerprint = (options: GaugeEvalOptions<ParamsShape>) =>
+  createHash("sha256")
+    .update(
+      JSON.stringify({
+        criteria: options.criteria,
+        inputs: options.inputs ?? [],
+        repo: options.repo ?? null,
+      })
+    )
+    .digest("hex")
+    .slice(0, FINGERPRINT_LENGTH);
 const NOT_INSTALLED =
   "The Gauge CLI isn't installed. Install it with npm i -g @withgauge/cli (Node 22.13 or later).";
 
@@ -328,8 +343,12 @@ const toResult = (
     // Gauge doesn't report local session cost, so this is the judge's spend.
     costUsd: sum(trials.map((trial) => trial.costUsd ?? 0)),
     passRate,
+    // An execution error, such as a run that never came back, fails the
+    // prompt even when the runs that did finish passed.
     status:
-      passRate >= (job.target.spec.options.passRate ?? 1) ? "pass" : "fail",
+      !error && passRate >= (job.target.spec.options.passRate ?? 1)
+        ? "pass"
+        : "fail",
     trials,
     ...(error ? { reason: error } : {}),
   };
@@ -340,7 +359,7 @@ const syncAndRun = async (
   cli: GaugeCli,
   pending: readonly Job[],
   input: GaugeEngineInput,
-  run: Pick<RunContext, "judge" | "runtimeImage" | "spent"> & {
+  run: Pick<RunContext, "budgetUsd" | "judge" | "runtimeImage" | "spent"> & {
     hosted: boolean;
   }
 ): Promise<RunOutcome> => {
@@ -401,6 +420,9 @@ export const runGaugeEvals = async (
       `gauge ${version}`,
       job.target.spec.options.models?.join(",") || "default model",
       settings.hosted ? "hosted" : `judged by ${judge?.name}`,
+      // The rendered prompt's hash doesn't cover the spec, so changed
+      // criteria, repo, or inputs must invalidate the cache too.
+      `spec ${specFingerprint(job.target.spec.options)}`,
     ].join(", ");
 
   const stop = await blocker(cli, settings, judge);
@@ -434,6 +456,7 @@ export const runGaugeEvals = async (
   }
 
   const outcome = await syncAndRun(cli, pending, input, {
+    ...(input.budgetUsd === undefined ? {} : { budgetUsd: input.budgetUsd }),
     hosted: settings.hosted === true,
     spent,
     ...(judge ? { judge } : {}),

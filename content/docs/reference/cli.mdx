@@ -65,7 +65,7 @@ Parses, typechecks, and runs commands and snippets. See [Testing](/docs/guides/t
 
 ## `eval`
 
-Gives prompts to coding agents and checks what they did. With Copybook's engine, it refuses to run outside CI unless you pass `--unsafe-local`. `--engine gauge` runs only [Gauge](/docs/guides/gauge) evals, which run anywhere Docker does, and `--hosted` runs them on hosted Gauge. Outside CI with no `--engine`, Copybook-engine evals are skipped with a warning. See [Evals](/docs/guides/evals).
+Gives prompts to coding agents and checks what they did. With Copybook's engine, it refuses to run outside CI unless you pass `--unsafe-local`. `--engine gauge` runs only [Gauge](/docs/guides/gauge) evals, which run anywhere Docker does, and `--hosted` runs them on hosted Gauge. Outside CI with no `--engine`, Gauge evals run and Copybook-engine evals are skipped with a warning; if there are no Gauge evals, it refuses as before. `--unsafe-local` runs both. See [Evals](/docs/guides/evals).
 
 <CliOptions command="eval" />
 

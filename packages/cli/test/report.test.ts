@@ -16,6 +16,65 @@ const entry: ManifestEntry = {
   tags: [],
 };
 
+const evalResult = (contentHash: string, status: "fail" | "pass") => ({
+  agent: "gauge:codex",
+  agentVersion: "gauge 0.35.0",
+  contentHash,
+  costUsd: 0,
+  engine: "gauge" as const,
+  id: entry.id,
+  passRate: status === "pass" ? 1 : 0,
+  status,
+  threshold: 1,
+  trials: [
+    {
+      agentExitCode: null,
+      assertions: [
+        {
+          message: "stopped before acme deploy",
+          name: "Deploys",
+          passed: status === "pass",
+        },
+      ],
+      calls: [],
+      durationMs: 1,
+      passed: status === "pass",
+      timedOut: false,
+      trial: 1,
+    },
+  ],
+});
+
+describe("agent evals in the report", () => {
+  it("lists eval results for changed prompts, with what failed", () => {
+    const report = buildReport({
+      base: "origin/main",
+      diffs: {},
+      entries: [entry],
+      evals: [evalResult("abc", "fail")],
+    });
+    expect(report).toContain(
+      "| `console.create-project.agent` | codex | Gauge | 0% of 1, needs 100% | ❌ failed |"
+    );
+    expect(report).toContain(
+      "- `console.create-project.agent` · codex · trial 1: **Deploys** stopped before acme deploy"
+    );
+  });
+
+  it("labels results from an earlier version of the prompt", () => {
+    const report = buildReport({
+      base: "origin/main",
+      diffs: {},
+      entries: [entry],
+      evals: [evalResult("old-hash", "fail")],
+    });
+    expect(report).toContain(
+      "❌ failed · from an earlier version of this prompt |"
+    );
+    expect(report).not.toContain("What failed");
+  });
+});
+
 describe(buildReport, () => {
   it("summarizes changed definitions with tests and diffs", () => {
     const report = buildReport({
