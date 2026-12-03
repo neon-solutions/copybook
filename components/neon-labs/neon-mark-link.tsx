@@ -78,7 +78,8 @@ export const NeonMarkLink = ({
         render={
           <a
             aria-label="Neon"
-            className="text-foreground focus-visible:ring-ring/50 rounded-sm transition-opacity outline-none hover:opacity-80 focus-visible:ring-2"
+            // Turns Neon's logo green on hover, and while its menu is open.
+            className="text-foreground hover:text-neon-logo data-popup-open:text-neon-logo focus-visible:ring-ring/50 rounded-sm transition-colors outline-none focus-visible:ring-2"
             href={NEON_LABS.neonUrl}
             rel="noopener noreferrer"
             target="_blank"
