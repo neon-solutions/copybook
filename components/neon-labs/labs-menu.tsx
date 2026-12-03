@@ -176,7 +176,8 @@ export const LabsMenu = ({
           >
             {fullWidth ? (
               // The same side padding as the nav, so the panel lines up with it.
-              <div className="flex flex-col gap-4 px-5 pt-5 pb-6 sm:flex-row sm:justify-between md:px-8">
+              // It scrolls inside itself, so the page fade below stays visible.
+              <div className="flex max-h-(--available-height) flex-col gap-4 overflow-y-auto px-5 pt-5 pb-6 sm:flex-row sm:justify-between md:px-8">
                 <Menu.Group className="-mx-3 flex flex-col">
                   <Menu.GroupLabel className="eyebrow px-3 pb-2">
                     {NEON_LABS.name}
