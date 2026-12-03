@@ -9,7 +9,7 @@ export const SiteNav = () => (
       aria-label="Main"
       className="flex h-14 items-center justify-between gap-6 px-5 md:px-8"
     >
-      <NeonLabsLockup current="copybook" />
+      <NeonLabsLockup current="copybook" fullWidthMenu />
       <div className="flex items-center gap-1">
         <LinkButton href="/docs" variant="ghost">
           Docs
