@@ -30,6 +30,26 @@ export const runnerFor = (root: string) => {
   return runners[detectPackageManager(root)];
 };
 
+type EvalResults = NonNullable<Results["eval"]>["results"];
+
+/** A failed eval whose runs hit an error, such as a judge that couldn't log in. */
+const hitError = (result: EvalResults[number]) =>
+  result.reason !== undefined ||
+  result.trials.some((trial) => trial.error !== undefined);
+
+/**
+ * A failed eval where a judged criterion failed, or that failed with no
+ * error to blame. A trial with an error wasn't fully judged, so its failed
+ * assertions, such as "not judged: the session didn't complete", don't count.
+ */
+const failedOnPrompt = (result: EvalResults[number]) =>
+  !hitError(result) ||
+  result.trials.some(
+    (trial) =>
+      trial.error === undefined &&
+      trial.assertions.some((assertion) => !assertion.passed)
+  );
+
 const cli = (argv: string[]) => ({
   argv,
   command: [BIN_NAME, ...argv].join(" "),
@@ -146,12 +166,11 @@ export const nextActions = (
         tool: "run_tests",
       });
     }
+    const failed = (results.eval?.results ?? []).filter(
+      (result) => result.status === "fail"
+    );
     const failingEvals = [
-      ...new Set(
-        (results.eval?.results ?? [])
-          .filter((result) => result.status === "fail")
-          .map((result) => result.id)
-      ),
+      ...new Set(failed.filter(failedOnPrompt).map((result) => result.id)),
     ];
     if (failingEvals.length > 0) {
       actions.push({
@@ -160,6 +179,18 @@ export const nextActions = (
         safe: true,
         title:
           "Read the failing evals' transcripts in .copybook/results/evals, then improve the prompts. Ask before rerunning evals: they run agents that use credits.",
+      });
+    }
+    const brokenEvals = [
+      ...new Set(failed.filter(hitError).map((result) => result.id)),
+    ];
+    if (brokenEvals.length > 0) {
+      actions.push({
+        code: "fix-eval-errors",
+        ids: brokenEvals,
+        safe: false,
+        title:
+          "These evals hit an error, not a failed criterion: read each trial's error in .copybook/results/eval.json, fix the setup (an agent or judge login, Gauge, or Docker), then ask before rerunning them.",
       });
     }
   }

@@ -315,6 +315,10 @@ const toResult = (
     .toSorted((a, b) => a.sample - b.sample)
     .map((record) => record.trial);
   const error = outcome.errors.get(key);
+  const skip = outcome.skips.get(key);
+  if (trials.length === 0 && skip && !error) {
+    return skipped(job, skip, agentVersion);
+  }
   if (trials.length === 0) {
     const failed: EvalTrial = {
       agentExitCode: null,
@@ -337,16 +341,20 @@ const toResult = (
   }
   const passRate =
     trials.filter((trial) => trial.passed).length / trials.length;
+  // An execution error, such as a run that never came back, fails the
+  // prompt even when the runs that finished passed. So does a passing
+  // trial with an error: a verdict Gauge didn't accept.
+  const errored =
+    Boolean(error) ||
+    trials.some((trial) => trial.passed && trial.error !== undefined);
   return {
     ...resultBase(job),
     agentVersion,
     // Gauge doesn't report local session cost, so this is the judge's spend.
     costUsd: sum(trials.map((trial) => trial.costUsd ?? 0)),
     passRate,
-    // An execution error, such as a run that never came back, fails the
-    // prompt even when the runs that did finish passed.
     status:
-      !error && passRate >= (job.target.spec.options.passRate ?? 1)
+      !errored && passRate >= (job.target.spec.options.passRate ?? 1)
         ? "pass"
         : "fail",
     trials,

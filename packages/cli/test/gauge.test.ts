@@ -25,9 +25,14 @@ import {
   evalSetTags,
   ownsEvalSet,
 } from "../src/eval/gauge/eval-sets";
-import { toVerdict } from "../src/eval/gauge/judge";
+import {
+  claudeFailure,
+  evidenceRefs,
+  toVerdict,
+} from "../src/eval/gauge/judge";
 import type { Judge } from "../src/eval/gauge/judge";
 import { appendHistory } from "../src/eval/history";
+import { formatEvalResult } from "../src/eval/reporters";
 import { runEvals } from "../src/eval/runner";
 import type { EvalRunOptions, EvalTarget } from "../src/eval/runner";
 
@@ -78,10 +83,16 @@ interface FakeGauge {
 const fakeGauge = async ({
   failSessions = false,
   hostedError = null,
+  missingLogins = [],
+  rejectAnalysis = false,
   runtime = "runtime-ready.json",
 }: {
   failSessions?: boolean;
   hostedError?: string | null;
+  /** Gauge agent names, such as CLAUDE_CODE, whose dry run reports no login. */
+  missingLogins?: string[];
+  /** Reject every analysis, as if Gauge's contract had changed. */
+  rejectAnalysis?: boolean;
   runtime?: string;
 } = {}): Promise<FakeGauge> => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "copybook-fake-gauge-"));
@@ -97,6 +108,8 @@ const path = require("node:path");
 const state = ${JSON.stringify(state)};
 const failSessions = ${JSON.stringify(failSessions)};
 const hostedError = ${JSON.stringify(hostedError)};
+const missingLogins = ${JSON.stringify(missingLogins)};
+const rejectAnalysis = ${JSON.stringify(rejectAnalysis)};
 const args = process.argv.slice(2);
 fs.appendFileSync(path.join(state, "calls.log"), JSON.stringify(args) + "\\n");
 const out = (value) => process.stdout.write(JSON.stringify(value, null, 2));
@@ -158,6 +171,13 @@ const launch = () => {
   fs.writeFileSync(path.join(state, "launch.json"), JSON.stringify({ agents, args, samples, set }));
   return { agents, samples, set };
 };
+if (has("run", "--eval") && args.includes("--dry-run")) {
+  const agents = values("--agent").map(parseAgent);
+  out({ mode: "local", credentials: agents.map(({ agent }) => missingLogins.includes(agent)
+    ? { agent, model: "default", ready: false, problem: "No " + agent + " login found on this machine. Fix: log in, or set its API key." }
+    : { agent, model: "default", ready: true }) });
+  process.exit(0);
+}
 if (has("run", "--eval") && hosted) {
   launch();
   out({ createdRuns: 1, requestedRuns: 1, runIds: [], runRequestId: "req_1" });
@@ -193,9 +213,22 @@ if (has("run", "get") && args.includes("--logs")) {
   process.exit(0);
 }
 if (has("run", "get")) { process.stdout.write(fs.readFileSync(path.join(state, args[2] + ".json"), "utf-8")); process.exit(0); }
-if (has("run", "diff")) { process.stdout.write("diff --git a/acme.ts b/acme.ts\\n"); process.exit(0); }
+if (has("run", "diff")) { process.stdout.write("diff --git a/acme.ts b/acme.ts\\n+export default {};\\n"); process.exit(0); }
 if (has("run", "analysis", "save")) {
-  fs.copyFileSync(args[args.indexOf("--file") + 1], path.join(state, "analysis-" + args[3] + ".json"));
+  // Gauge 0.36's rules: a PASS or FAIL cites evidence it recorded, and a
+  // partial or unassessable analysis states its limitation.
+  const analysis = JSON.parse(fs.readFileSync(args[args.indexOf("--file") + 1], "utf-8"));
+  const problems = rejectAnalysis ? ["Gauge rejects every analysis today"] : [];
+  if (analysis.assessability !== "ASSESSED" && !analysis.limitation) problems.push("limitation: Partial or unassessable analysis needs a limitation");
+  analysis.criteria.forEach((criterion, index) => {
+    if (criterion.outcome !== "UNASSESSABLE" && criterion.evidence.length === 0) problems.push("criteria." + index + ".evidence: A criterion verdict needs evidence");
+    for (const item of criterion.evidence) {
+      if (item.kind === "trace" && item.seq !== 3) problems.push("Evidence sequence " + item.seq + " does not exist in session/events.ndjson.");
+      if (item.kind === "diff" && item.path !== "acme.ts") problems.push("Diff evidence path " + item.path + " does not appear in this attempt's diff.patch.");
+    }
+  });
+  if (problems.length) { process.stderr.write("error: Invalid analysis: " + problems.join("; ")); process.exit(1); }
+  fs.writeFileSync(path.join(state, "analysis-" + args[3] + ".json"), JSON.stringify(analysis));
   process.exit(0);
 }
 process.stderr.write("fake gauge: unknown command " + args.join(" "));
@@ -239,8 +272,10 @@ const fairJudge = scriptedJudge((text) => ({
   assessability: "ASSESSED",
   criteria: criterionIds(text).map((criterionId) => ({
     criterionId,
+    files: ["acme.ts"],
     outcome: "PASS",
     reasoning: `checked ${criterionId}`,
+    seqs: [3],
   })),
   limitation: "",
 }));
@@ -331,8 +366,22 @@ describe("a local Gauge run", () => {
       analyst: { model: "test-model", name: "copybook (test-judge)" },
       attempt: 1,
       criteria: [
-        { criterionId: "cr_1", evidence: [], outcome: "PASS" },
-        { criterionId: "cr_2", evidence: [], outcome: "PASS" },
+        {
+          criterionId: "cr_1",
+          evidence: [
+            { kind: "trace", seq: 3 },
+            { kind: "diff", path: "acme.ts" },
+          ],
+          outcome: "PASS",
+        },
+        {
+          criterionId: "cr_2",
+          evidence: [
+            { kind: "trace", seq: 3 },
+            { kind: "diff", path: "acme.ts" },
+          ],
+          outcome: "PASS",
+        },
       ],
       schemaVersion: 1,
       selection: "NOT_MEASURED",
@@ -371,8 +420,10 @@ describe("Gauge engine", () => {
       assessability: "ASSESSED",
       criteria: criterionIds(text).map((criterionId) => ({
         criterionId,
+        files: [],
         outcome: criterionId === "cr_2" ? "FAIL" : "PASS",
         reasoning: "stopped before acme deploy",
+        seqs: [3],
       })),
       limitation: "",
     }));
@@ -466,6 +517,108 @@ describe("Gauge engine", () => {
     );
     const calls = await gauge.calls();
     expect(calls.some((call) => call[0] === "run")).toBeFalsy();
+  });
+
+  it("skips an agent with no login on this machine, and runs the rest", async () => {
+    const gauge = await fakeGauge({ missingLogins: ["CLAUDE_CODE"] });
+    const report = await runEvals([gaugeTarget({ trials: 1 })], options(gauge));
+    expect(
+      report.results.map((result) => [result.agent, result.status])
+    ).toStrictEqual([
+      ["gauge:claude-code", "skip"],
+      ["gauge:codex", "pass"],
+    ]);
+    expect(report.results[0]).toMatchObject({
+      reason:
+        "No CLAUDE_CODE login found on this machine. Fix: log in, or set its API key.",
+      trials: [],
+    });
+    const launched = JSON.parse(
+      await readFile(path.join(gauge.state, "launch.json"), "utf-8")
+    ) as { args: string[] };
+    expect(launched.args).not.toContain("claude-code");
+  });
+
+  it("launches nothing when no agent has a login", async () => {
+    const gauge = await fakeGauge({
+      missingLogins: ["CLAUDE_CODE", "CODEX_CLI"],
+    });
+    const report = await runEvals([gaugeTarget()], options(gauge));
+    expect(report.results.map((result) => result.status)).toStrictEqual([
+      "skip",
+      "skip",
+    ]);
+    expect(existsSync(path.join(gauge.state, "launch.json"))).toBeFalsy();
+  });
+
+  it("treats a verdict that cites nothing the run recorded as unassessable", async () => {
+    const gauge = await fakeGauge();
+    const vague = scriptedJudge((text) => ({
+      assessability: "ASSESSED",
+      criteria: criterionIds(text).map((criterionId) => ({
+        criterionId,
+        files: ["made-up.ts"],
+        outcome: "PASS",
+        reasoning: "looked fine",
+        seqs: criterionId === "cr_1" ? [3, 99] : [99],
+      })),
+      limitation: "",
+    }));
+    const report = await runEvals(
+      [gaugeTarget({ agents: ["claude-code"], trials: 1 })],
+      options(gauge, { gauge: { command: gauge.command, judge: vague } })
+    );
+    const [result] = report.results;
+    expect(result?.status).toBe("fail");
+    expect(result?.trials[0]?.error).toBeUndefined();
+    expect(result?.trials[0]?.assertions).toStrictEqual([
+      { message: "looked fine", name: "Installs the CLI", passed: true },
+      {
+        message:
+          "unassessable: looked fine (Unassessable: the judge cited no event or changed file from this run.)",
+        name: "Deploys",
+        passed: false,
+      },
+    ]);
+    const analysis = JSON.parse(
+      await readFile(path.join(gauge.state, "analysis-r_0.json"), "utf-8")
+    ) as Record<string, unknown>;
+    expect(analysis).toMatchObject({
+      assessability: "PARTIAL",
+      criteria: [
+        { evidence: [{ kind: "trace", seq: 3 }], outcome: "PASS" },
+        { evidence: [], outcome: "UNASSESSABLE" },
+      ],
+      limitation: "The recorded evidence didn't settle every criterion.",
+    });
+  });
+
+  it("fails a passing run whose verdict Gauge rejects, and says why", async () => {
+    const gauge = await fakeGauge({ rejectAnalysis: true });
+    const report = await runEvals(
+      [gaugeTarget({ agents: ["claude-code"], trials: 1 })],
+      options(gauge)
+    );
+    const [result] = report.results;
+    expect(result).toMatchObject({ passRate: 1, status: "fail" });
+    expect(result?.trials[0]?.error).toMatch(
+      /^Gauge didn't accept the verdict, so Gauge's own views won't show it: error: Invalid analysis: Gauge rejects every analysis today/u
+    );
+    expect(result && formatEvalResult(result)).toContain(
+      "Gauge didn't accept the verdict"
+    );
+    const transcript = await readFile(
+      path.join(
+        gauge.root,
+        ".copybook",
+        "results",
+        "evals",
+        prompt.id,
+        "gauge-claude-code-1.log"
+      ),
+      "utf-8"
+    );
+    expect(transcript).toContain("Gauge didn't accept the verdict");
   });
 
   it("skips Gauge jobs once the budget is spent", async () => {
@@ -737,19 +890,77 @@ describe(toVerdict, () => {
         {
           assessability: "ASSESSED",
           criteria: [
-            { criterionId: "criterion-1", outcome: "PASS", reasoning: "ok" },
+            {
+              criterionId: "criterion-1",
+              files: [],
+              outcome: "PASS",
+              reasoning: "ok",
+              seqs: [4],
+            },
           ],
           limitation: "",
         },
         frozen
-      ).criteria
-    ).toStrictEqual([
-      { criterionId: "criterion-1", outcome: "PASS", reasoning: "ok" },
+      )
+    ).toStrictEqual({
+      assessability: "PARTIAL",
+      criteria: [
+        {
+          criterionId: "criterion-1",
+          evidence: [{ kind: "trace", seq: 4 }],
+          outcome: "PASS",
+          reasoning: "ok",
+        },
+        {
+          criterionId: "criterion-2",
+          evidence: [],
+          outcome: "UNASSESSABLE",
+          reasoning: "The judge didn't assess this criterion.",
+        },
+      ],
+      limitation: "The recorded evidence didn't settle every criterion.",
+    });
+  });
+
+  it("keeps only evidence the run recorded", () => {
+    const refs = evidenceRefs(
+      '{"seq":0,"turn":1}\n{"seq":7,"turn":2}\nnot json\n',
+      "diff --git a/src/db.ts b/src/db.ts\n+x\ndiff --git a/old.ts b/new.ts\n"
+    );
+    expect(refs).toStrictEqual({
+      files: new Set(["src/db.ts", "old.ts", "new.ts"]),
+      seqs: new Set([0, 7]),
+    });
+    const verdict = toVerdict(
       {
-        criterionId: "criterion-2",
-        outcome: "UNASSESSABLE",
-        reasoning: "The judge didn't assess this criterion.",
+        assessability: "ASSESSED",
+        criteria: [
+          {
+            criterionId: "criterion-1",
+            files: ["src/db.ts", "src/other.ts"],
+            outcome: "FAIL",
+            reasoning: "wrong driver",
+            seqs: [7, 7, 8, -1, 1.5],
+          },
+          {
+            criterionId: "criterion-2",
+            files: ["x.ts"],
+            outcome: "UNASSESSABLE",
+            reasoning: "no output",
+            seqs: [0],
+          },
+        ],
+        limitation: "",
       },
+      frozen,
+      refs
+    );
+    expect(verdict.criteria.map((item) => item.evidence)).toStrictEqual([
+      [
+        { kind: "trace", seq: 7 },
+        { kind: "diff", path: "src/db.ts" },
+      ],
+      [],
     ]);
   });
 
@@ -757,6 +968,37 @@ describe(toVerdict, () => {
     expect(() => toVerdict({ assessability: "ASSESSED" }, frozen)).toThrow(
       "the judge's answer has no criteria list"
     );
+  });
+});
+
+describe(claudeFailure, () => {
+  it("shows Claude's own error, with a login hint when the API refused it", () => {
+    const stdout = JSON.stringify({
+      api_error_status: 401,
+      is_error: true,
+      result:
+        'Failed to authenticate. API Error: 401 {"error":"Invalid API key"}',
+      usage: { input_tokens: 0, server_tool_use: { web_search_requests: 0 } },
+    });
+    expect(
+      claudeFailure({ code: 1, output: stdout, stdout, timedOut: false })
+    ).toBe(
+      'the judge exited 1: Failed to authenticate. API Error: 401 {"error":"Invalid API key"} Check the judge\'s login: it uses your Claude Code login or ANTHROPIC_API_KEY, and inherits ANTHROPIC_BASE_URL and CLAUDE_CONFIG_DIR from your shell.'
+    );
+  });
+
+  it("falls back to what the judge printed", () => {
+    expect(
+      claudeFailure({
+        code: 127,
+        output: "claude: command not found\n",
+        stdout: "",
+        timedOut: false,
+      })
+    ).toBe("the judge exited 127: claude: command not found");
+    expect(
+      claudeFailure({ code: null, output: "", stdout: "", timedOut: true })
+    ).toBe("the judge timed out");
   });
 });
 

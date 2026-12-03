@@ -6,8 +6,13 @@ import type { GaugeAgent } from "../define";
 import type { AssertionOutcome, EvalTrial } from "../types";
 import type { GaugeCli } from "./cli";
 import { agentFromGauge } from "./eval-sets";
-import { analysisSubmission, judgePrompt, toVerdict } from "./judge";
-import type { FrozenCriterion, Judge, Verdict } from "./judge";
+import {
+  analysisSubmission,
+  evidenceRefs,
+  judgePrompt,
+  toVerdict,
+} from "./judge";
+import type { EvidenceRefs, FrozenCriterion, Judge, Verdict } from "./judge";
 
 /** One prompt × agent the engine runs. */
 export interface GaugeJob {
@@ -49,11 +54,21 @@ export interface EvalLaunch {
   timeoutMs: number;
 }
 
-/** Trials per job, and errors that stopped a job before any trial. */
+/**
+ * Trials per job, errors that stopped a job before any trial, and jobs
+ * skipped before launch, such as an agent with no login on this machine.
+ */
 export interface RunOutcome {
   errors: Map<string, string>;
   records: Map<string, TrialRecord[]>;
+  skips: Map<string, string>;
 }
+
+const emptyOutcome = (): RunOutcome => ({
+  errors: new Map(),
+  records: new Map(),
+  skips: new Map(),
+});
 
 interface LocalRunSummary {
   agent: string;
@@ -215,6 +230,7 @@ const askJudge = async (
   judge: Judge,
   prompt: string,
   criteria: readonly FrozenCriterion[],
+  refs: EvidenceRefs,
   cwd: string
 ): Promise<JudgeAnswer> => {
   const answer: JudgeAnswer = { costUsd: 0, error: "", raw: "" };
@@ -227,7 +243,7 @@ const askJudge = async (
       continue;
     }
     try {
-      answer.verdict = toVerdict(run.answer, criteria);
+      answer.verdict = toVerdict(run.answer, criteria, refs);
       return answer;
     } catch (error) {
       answer.error = errorMessage(error);
@@ -236,7 +252,10 @@ const askJudge = async (
   return answer;
 };
 
-/** Publishes the verdict so Gauge's own views show it. Returns a note on failure. */
+/**
+ * Publishes the verdict so Gauge's own views show it. Returns Gauge's
+ * message when it rejects the analysis.
+ */
 const saveAnalysis = async (
   context: RunContext,
   run: LocalRunSummary,
@@ -259,8 +278,8 @@ const saveAnalysis = async (
     file,
   ]);
   return saved.code === 0
-    ? ""
-    : `\nGauge didn't accept the analysis: ${saved.output.trim().slice(0, 500)}\n`;
+    ? undefined
+    : `Gauge didn't accept the verdict, so Gauge's own views won't show it: ${saved.output.trim().slice(0, 500)}`;
 };
 
 const frozenCriteria = (job: GaugeJob, session: LocalSession) =>
@@ -311,18 +330,26 @@ const judgeLocalRun = async (
     cli.run(["run", "get", run.id, "--logs"]),
     cli.run(["run", "diff", run.id]),
   ]);
+  const events = logs.code === 0 ? logs.stdout : "";
+  const changes = diff.code === 0 ? diff.stdout : "";
   const prompt = judgePrompt({
     criteria,
-    diff: diff.code === 0 ? diff.stdout : "",
-    events: logs.code === 0 ? logs.stdout : "",
+    diff: changes,
+    events,
     outcome: `${run.outcome}, ended by ${run.endedBy}, ${run.turns ?? "?"} turns`,
     task: session.configuration?.case?.prompt ?? job.prompt,
   });
   const workdir = await mkdtemp(path.join(os.tmpdir(), "copybook-judge-"));
   try {
-    const answer = await askJudge(judge, prompt, criteria, workdir);
+    const answer = await askJudge(
+      judge,
+      prompt,
+      criteria,
+      evidenceRefs(events, changes),
+      workdir
+    );
     context.spent.value += answer.costUsd;
-    const note = answer.verdict
+    const rejected = answer.verdict
       ? await saveAnalysis(
           context,
           run,
@@ -330,7 +357,7 @@ const judgeLocalRun = async (
           session.attempt ?? 1,
           workdir
         )
-      : "";
+      : undefined;
     const summary = answer.verdict
       ? describeVerdict(answer.verdict, criteria)
       : `none: ${answer.error}`;
@@ -338,7 +365,7 @@ const judgeLocalRun = async (
       context.root,
       job,
       run.sample,
-      `${header}${note}\n## Verdict (${judge.name})\n${summary}\n\n## Judge output\n${answer.raw}\n\n## Transcript events\n${logs.stdout}`
+      `${header}${rejected ? `\n${rejected}\n` : ""}\n## Verdict (${judge.name})\n${summary}\n\n## Judge output\n${answer.raw}\n\n## Transcript events\n${logs.stdout}`
     );
     const cost = answer.costUsd > 0 ? { costUsd: answer.costUsd } : {};
     if (!answer.verdict) {
@@ -356,6 +383,8 @@ const judgeLocalRun = async (
       ...cost,
       assertions,
       passed: assertions.every((assertion) => assertion.passed),
+      // The verdict stands, but the run fails until Gauge has it too.
+      ...(rejected ? { error: rejected } : {}),
     };
   } finally {
     await rm(workdir, { force: true, recursive: true });
@@ -374,18 +403,65 @@ const crashedTrial = (run: { id: string; sample: number }, error: unknown) => ({
   trial: run.sample,
 });
 
+interface DryRun {
+  credentials?: { agent: string; problem?: string; ready?: boolean }[];
+}
+
+/**
+ * The launch without agents that have no login on this machine, which are
+ * skipped with Gauge's fix. Gauge's dry run checks logins without starting
+ * a session; if it can't run, the launch goes ahead and reports the problem.
+ */
+const withLogins = async (
+  context: RunContext,
+  outcome: RunOutcome,
+  launch: EvalLaunch,
+  flags: readonly string[]
+): Promise<EvalLaunch> => {
+  let plan: DryRun;
+  try {
+    plan = await context.cli.json<DryRun>([...flags, "--dry-run"]);
+  } catch {
+    return launch;
+  }
+  const missing = new Map<GaugeAgent, string>();
+  for (const credential of plan.credentials ?? []) {
+    const agent = agentFromGauge(credential.agent);
+    if (agent && credential.ready === false && !missing.has(agent)) {
+      missing.set(
+        agent,
+        credential.problem ?? `Gauge found no login for ${agent}.`
+      );
+    }
+  }
+  for (const [agent, problem] of missing) {
+    outcome.skips.set(jobKey(launch.id, agent), problem);
+  }
+  return {
+    ...launch,
+    agents: launch.agents.filter(({ agent }) => !missing.has(agent)),
+  };
+};
+
 /** Launches each eval set in local Docker, one at a time, then judges each run. */
 export const runLocal = async (
   context: RunContext,
   launches: readonly EvalLaunch[]
 ): Promise<RunOutcome> => {
-  const outcome: RunOutcome = { errors: new Map(), records: new Map() };
+  const outcome = emptyOutcome();
   const image = context.runtimeImage
     ? ["--runtime-image", context.runtimeImage]
     : [];
-  for (const launch of launches) {
+  for (const planned of launches) {
     if (overBudget(context)) {
-      failLaunch(outcome, launch, "budget exhausted before this prompt ran");
+      failLaunch(outcome, planned, "budget exhausted before this prompt ran");
+      continue;
+    }
+    const launch = await withLogins(context, outcome, planned, [
+      ...launchFlags(planned, true),
+      ...image,
+    ]);
+    if (launch.agents.length === 0) {
       continue;
     }
     let batch: LocalBatch | undefined;
@@ -487,7 +563,7 @@ export const runHosted = async (
   context: RunContext,
   launches: readonly EvalLaunch[]
 ): Promise<RunOutcome> => {
-  const outcome: RunOutcome = { errors: new Map(), records: new Map() };
+  const outcome = emptyOutcome();
   for (const launch of launches) {
     if (overBudget(context)) {
       failLaunch(outcome, launch, "budget exhausted before this prompt ran");
