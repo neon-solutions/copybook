@@ -11,12 +11,19 @@ import os from "node:os";
 import path from "node:path";
 
 import { definePrompt, p } from "@copybook/core";
+import type { ParamsShape } from "@copybook/core";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { selectSpecs } from "../src/commands/eval";
 import { defineEval } from "../src/eval/define";
-import type { EvalSpec } from "../src/eval/define";
-import { buildCaseSpecs, caseKey, MAX_CASES } from "../src/eval/gauge/cases";
+import type { EvalSpec, GaugeEvalOptions } from "../src/eval/define";
+import {
+  editFlags,
+  evalSetName,
+  evalSetSpec,
+  evalSetTags,
+  ownsEvalSet,
+} from "../src/eval/gauge/eval-sets";
 import { toVerdict } from "../src/eval/gauge/judge";
 import type { Judge } from "../src/eval/gauge/judge";
 import { appendHistory } from "../src/eval/history";
@@ -28,8 +35,10 @@ const FIXTURES = path.join(import.meta.dirname, "fixtures", "gauge");
 const prompt = definePrompt({
   id: "console.create-project.agent",
   params: { projectId: p.string().example("proj-1") },
+  placements: ["console/create-project/done"],
   template: (t, { projectId }) =>
     t`Set up Acme project ${projectId}, then deploy it.`,
+  title: "Set up Acme",
 });
 
 const criteria = [
@@ -38,7 +47,7 @@ const criteria = [
 ];
 
 const gaugeTarget = (
-  overrides: Partial<Parameters<typeof defineEval>[1]> = {}
+  overrides: Partial<GaugeEvalOptions<ParamsShape>> = {}
 ): EvalTarget => ({
   contentHash: "hash-1",
   definition: prompt,
@@ -100,18 +109,61 @@ if (has("init")) {
   process.exit(0);
 }
 if (has("cleanup")) process.exit(0);
-if (has("run", "--apply") && args.includes("--hosted")) {
-  const spec = JSON.parse(fs.readFileSync(args[2], "utf-8"));
-  fs.writeFileSync(path.join(state, "hosted.json"), JSON.stringify(spec));
+const hosted = args.includes("--hosted");
+const values = (name) => args.flatMap((arg, index) => (arg === name ? [args[index + 1]] : []));
+const value = (name) => values(name)[0];
+const AGENTS = { "claude-code": "CLAUDE_CODE", codex: "CODEX_CLI", opencode: "OPENCODE", pi: "PI" };
+const parseAgent = (flag) => { const [name, models] = flag.split(":"); return { agent: AGENTS[name] ?? name, models: models ? models.split(",") : [] }; };
+const evalsFile = path.join(state, "evals.json");
+const readEvals = () => (fs.existsSync(evalsFile) ? JSON.parse(fs.readFileSync(evalsFile, "utf-8")) : []);
+const writeEvals = (evals) => fs.writeFileSync(evalsFile, JSON.stringify(evals, null, 2));
+const applyFlags = (set) => {
+  if (value("--name")) set.name = value("--name");
+  if (value("--file")) set.promptText = fs.readFileSync(value("--file"), "utf-8");
+  if (value("--criteria-file")) {
+    const list = JSON.parse(fs.readFileSync(value("--criteria-file"), "utf-8"));
+    let next = (set.criteria ?? []).length;
+    set.criteria = list.map((criterion) => ({ ...criterion, id: criterion.id ?? "cr_" + (next += 1) }));
+  }
+  if (values("--agent").length) set.agents = values("--agent").map(parseAgent);
+  if (value("--samples")) set.sampleCount = Number(value("--samples"));
+  if (values("--tag").length) set.tags = values("--tag");
+  if (value("--repo")) set.repoUrl = value("--repo");
+  if (value("--ref")) set.repoRef = value("--ref");
+  if (value("--journey")) {
+    if (!hosted) { out({ error: { code: "usage", message: "Agent journeys require hosted evals; pass --hosted" } }); process.exit(2); }
+    set.journey = { id: "j_" + value("--journey"), name: value("--journey") };
+  }
+  return set;
+};
+if (has("eval", "list")) { out(hosted ? { items: readEvals() } : readEvals()); process.exit(0); }
+if (has("eval", "create")) {
+  const evals = readEvals();
+  const set = applyFlags({ agents: [], criteria: [], id: "ev_" + (evals.length + 1), journey: null, repoRef: null, repoUrl: null, revision: 1, sampleCount: 1, tags: [] });
+  evals.push(set); writeEvals(evals); out(set); process.exit(0);
+}
+if (has("eval", "edit")) {
+  const evals = readEvals();
+  const set = evals.find((item) => item.id === args[2]);
+  applyFlags(set); set.revision += 1; writeEvals(evals); out(set); process.exit(0);
+}
+const launch = () => {
+  const set = readEvals().find((item) => item.id === value("--eval"));
+  const agents = values("--agent").length ? values("--agent").map(parseAgent) : set.agents;
+  const samples = Number(value("--samples") ?? set.sampleCount);
+  fs.writeFileSync(path.join(state, "launch.json"), JSON.stringify({ agents, args, samples, set }));
+  return { agents, samples, set };
+};
+if (has("run", "--eval") && hosted) {
+  launch();
   out({ createdRuns: 1, requestedRuns: 1, runIds: [], runRequestId: "req_1" });
   process.exit(0);
 }
 if (has("run", "wait")) {
-  const spec = JSON.parse(fs.readFileSync(path.join(state, "hosted.json"), "utf-8"));
-  const item = spec.cases[0];
-  const runs = item.config.agents.map((agent, index) => ({
-    agent: agent.agent, batchId: "b_1", criterionResults: item.criteria.map((criterion) => ({
-      criterionId: null, name: criterion.name, passed: index === 0, reasoning: "hosted judge",
+  const { agents, set } = JSON.parse(fs.readFileSync(path.join(state, "launch.json"), "utf-8"));
+  const runs = agents.map(({ agent }, index) => ({
+    agent, batchId: "b_1", criterionResults: set.criteria.map((criterion) => ({
+      criterionId: criterion.id, name: criterion.name, passed: index === 0, reasoning: "hosted judge",
     })),
     id: "hr_" + index, judge: { status: "COMPLETED" }, model: "default",
     result: index === 0 ? "PASSED" : "QUALITY_FAILED", status: "COMPLETED",
@@ -119,20 +171,16 @@ if (has("run", "wait")) {
   out({ batches: [{ id: "b_1", runs }], error: null, id: "req_1", result: "QUALITY_FAILED", settled: true, status: "COMPLETED" });
   process.exit(0);
 }
-if (has("run", "--apply")) {
-  const spec = JSON.parse(fs.readFileSync(args[2], "utf-8"));
+if (has("run", "--eval")) {
+  const { agents, samples, set } = launch();
   const runs = [];
-  for (const item of spec.cases) {
-    for (const { agent } of item.config.agents) {
-      for (let sample = 1; sample <= (item.config.sampleCount ?? 1); sample += 1) {
-        const id = "r_" + runs.length;
-        const criteria = (item.criteria ?? []).map((criterion, index) => ({ ...criterion, id: "criterion-" + (index + 1) }));
-        fs.writeFileSync(path.join(state, id + ".json"), JSON.stringify({ attempt: 1, configuration: { case: { criteria, prompt: item.prompt } }, durationMs: 4200, id }));
-        runs.push({ agent, case: item.key, endedBy: failSessions ? "error" : "supervisor_finish", id, model: "default", outcome: failSessions ? "failed" : "completed", sample, turns: 7, ...(failSessions ? { detail: "Claude Code needs a login." } : {}) });
-      }
+  for (const { agent } of agents) {
+    for (let sample = 1; sample <= samples; sample += 1) {
+      const id = "r_" + runs.length;
+      fs.writeFileSync(path.join(state, id + ".json"), JSON.stringify({ attempt: 1, configuration: { case: { criteria: set.criteria, prompt: set.promptText } }, durationMs: 4200, id }));
+      runs.push({ agent, case: "eval-1", endedBy: failSessions ? "error" : "supervisor_finish", id, model: "default", outcome: failSessions ? "failed" : "completed", sample, turns: 7, ...(failSessions ? { detail: "Claude Code needs a login." } : {}) });
     }
   }
-  fs.writeFileSync(path.join(state, "applied.json"), JSON.stringify(spec));
   out({ batchId: "b_local", next: "analyze", runs });
   process.exit(0);
 }
@@ -230,11 +278,11 @@ describe("a local Gauge run", () => {
     expect(claude?.trials[0]).toMatchObject({
       assertions: [
         {
-          message: "checked criterion-1",
+          message: "checked cr_1",
           name: "Installs the CLI",
           passed: true,
         },
-        { message: "checked criterion-2", name: "Deploys", passed: true },
+        { message: "checked cr_2", name: "Deploys", passed: true },
       ],
       costUsd: 0.01,
       durationMs: 4200,
@@ -245,21 +293,28 @@ describe("a local Gauge run", () => {
     expect(report.costUsd).toBeCloseTo(0.04);
   });
 
-  it("sends Gauge the rendered prompt, criteria, agents, and samples", async () => {
-    const applied = JSON.parse(
-      await readFile(path.join(gauge.state, "applied.json"), "utf-8")
-    ) as { cases: { config: unknown; key: string; prompt: string }[] };
-    expect(applied.cases[0]).toMatchObject({
-      config: {
-        agents: [
-          { agent: "CLAUDE_CODE", models: [] },
-          { agent: "CODEX_CLI", models: [] },
-        ],
-        sampleCount: 2,
-      },
-      key: "console-create-project-agent",
-      prompt: "Set up Acme project proj-9, then deploy it.",
+  it("saves the prompt as a named, tagged Gauge eval set and runs it", async () => {
+    const [set] = JSON.parse(
+      await readFile(path.join(gauge.state, "evals.json"), "utf-8")
+    ) as Record<string, unknown>[];
+    expect(set).toMatchObject({
+      agents: [
+        { agent: "CLAUDE_CODE", models: [] },
+        { agent: "CODEX_CLI", models: [] },
+      ],
+      criteria: [
+        { id: "cr_1", name: "Installs the CLI" },
+        { id: "cr_2", name: "Deploys" },
+      ],
+      name: "console.create-project.agent · Set up Acme",
+      promptText: "Set up Acme project proj-9, then deploy it.",
+      sampleCount: 2,
+      tags: ["copybook", "console", "console/create-project/done"],
     });
+    const launched = JSON.parse(
+      await readFile(path.join(gauge.state, "launch.json"), "utf-8")
+    ) as { args: string[] };
+    expect(launched.args.slice(0, 3)).toStrictEqual(["run", "--eval", "ev_1"]);
   });
 
   it("publishes each verdict to Gauge as a schema v1 analysis", async () => {
@@ -270,8 +325,8 @@ describe("a local Gauge run", () => {
       analyst: { model: "test-model", name: "copybook (test-judge)" },
       attempt: 1,
       criteria: [
-        { criterionId: "criterion-1", evidence: [], outcome: "PASS" },
-        { criterionId: "criterion-2", evidence: [], outcome: "PASS" },
+        { criterionId: "cr_1", evidence: [], outcome: "PASS" },
+        { criterionId: "cr_2", evidence: [], outcome: "PASS" },
       ],
       schemaVersion: 1,
       selection: "NOT_MEASURED",
@@ -310,7 +365,7 @@ describe("Gauge engine", () => {
       assessability: "ASSESSED",
       criteria: criterionIds(text).map((criterionId) => ({
         criterionId,
-        outcome: criterionId === "criterion-2" ? "FAIL" : "PASS",
+        outcome: criterionId === "cr_2" ? "FAIL" : "PASS",
         reasoning: "stopped before acme deploy",
       })),
       limitation: "",
@@ -457,49 +512,146 @@ describe("Gauge engine", () => {
   });
 });
 
-const caseInput = (id: string) => ({
-  agents: ["claude-code" as const],
-  id,
-  options: {
-    agents: ["claude-code" as const],
-    criteria,
-    engine: "gauge" as const,
-    inputs: ["docs"],
-    repo: { ref: "main", url: "https://github.com/acme/starter" },
-  },
-  prompt: `Do ${id}`,
-  trials: 99,
+const setSpec = (
+  overrides: Partial<Parameters<typeof evalSetSpec>[0]["options"]> = {}
+) =>
+  evalSetSpec({
+    id: "site.home.setup-agent",
+    options: {
+      agents: ["claude-code"],
+      criteria,
+      engine: "gauge",
+      journey: "onboarding",
+      repo: { ref: "main", url: "https://github.com/acme/starter" },
+      tags: ["launch", "site"],
+      trials: 99,
+      ...overrides,
+    },
+    placements: ["site/home", "site/docs/components"],
+    prompt: "Set up Copybook.",
+    title: "Set up Copybook with your agent",
+  });
+
+describe(evalSetSpec, () => {
+  it("names and tags the eval set so Gauge groups prompts by area and placement", () => {
+    expect(setSpec()).toMatchObject({
+      journey: "onboarding",
+      name: "site.home.setup-agent · Set up Copybook with your agent",
+      repoRef: "main",
+      repoUrl: "https://github.com/acme/starter",
+      sampleCount: 50,
+      tags: ["copybook", "site", "site/home", "site/docs/components", "launch"],
+    });
+    expect(evalSetTags("plain", [])).toStrictEqual(["copybook", "plain"]);
+  });
+
+  it("finds its own eval set by the id at the start of the name", () => {
+    const name = evalSetName("site.home.setup-agent", "Set up");
+    expect(ownsEvalSet(name, "site.home.setup-agent")).toBeTruthy();
+    expect(ownsEvalSet(name, "site.home")).toBeFalsy();
+    expect(ownsEvalSet("site.home", "site.home")).toBeTruthy();
+  });
 });
 
-describe(buildCaseSpecs, () => {
-  it("splits cases into batches Gauge accepts, with unique kebab-case keys", () => {
-    const ids = Array.from(
-      { length: MAX_CASES + 1 },
-      (_, index) => `site.prompt.${index}`
-    );
-    const { specs } = buildCaseSpecs(ids.map(caseInput));
-    expect(specs.map((spec) => spec.cases.length)).toStrictEqual([
-      MAX_CASES,
-      1,
+describe(editFlags, () => {
+  const files = { criteria: "c.json", prompt: "p.md" };
+  const spec = setSpec({ trials: 1 });
+  const saved = {
+    agents: [{ agent: "CLAUDE_CODE", models: [] }],
+    criteria: spec.criteria.map((criterion, index) => ({
+      ...criterion,
+      id: `cr_${index + 1}`,
+    })),
+    id: "ev_1",
+    journey: null,
+    name: spec.name,
+    promptText: "Set up Copybook.\n",
+    repoRef: "main",
+    repoUrl: "https://github.com/acme/starter",
+    sampleCount: 1,
+    tags: [...spec.tags].toReversed(),
+  };
+
+  it("changes nothing when Gauge already matches, except a hosted journey", () => {
+    expect(editFlags(spec, saved, files, false)).toStrictEqual([]);
+    expect(editFlags(spec, saved, files, true)).toStrictEqual([
+      "--journey",
+      "onboarding",
     ]);
-    expect(specs[0]?.cases[0]).toMatchObject({
-      config: {
-        inputs: ["docs"],
-        repoRef: "main",
-        repoUrl: "https://github.com/acme/starter",
-        sampleCount: 50,
-      },
-      key: "site-prompt-0",
+  });
+
+  it("sends only what changed", () => {
+    const changed = setSpec({
+      criteria: [{ name: "Deploys", rubric: "Runs acme deploy." }],
+      repo: undefined,
+      tags: [],
+      trials: 3,
+    });
+    expect(
+      editFlags(changed, { ...saved, promptText: "Old prompt" }, files, false)
+    ).toStrictEqual([
+      "--file",
+      "p.md",
+      "--criteria-file",
+      "c.json",
+      "--samples",
+      "3",
+      "--tag",
+      "copybook",
+      "--tag",
+      "site",
+      "--tag",
+      "site/home",
+      "--tag",
+      "site/docs/components",
+      "--clear-repo",
+    ]);
+  });
+});
+
+describe("organizing prompts in Gauge", () => {
+  it("updates the same eval set when the prompt changes, instead of adding another", async () => {
+    const gauge = await fakeGauge();
+    await runEvals([gaugeTarget({ trials: 1 })], options(gauge));
+    const changed: EvalTarget = {
+      ...gaugeTarget({ params: () => ({ projectId: "proj-10" }), trials: 1 }),
+      contentHash: "hash-2",
+    };
+    await runEvals([changed], options(gauge));
+    const evals = JSON.parse(
+      await readFile(path.join(gauge.state, "evals.json"), "utf-8")
+    ) as { promptText: string; revision: number }[];
+    expect(evals).toHaveLength(1);
+    expect(evals[0]).toMatchObject({
+      promptText: "Set up Acme project proj-10, then deploy it.",
+      revision: 2,
     });
   });
 
-  it("keeps keys unique when ids differ only in punctuation", () => {
-    const { ids } = buildCaseSpecs([caseInput("a.b"), caseInput("a_b")]);
-    expect([...ids.entries()]).toStrictEqual([
-      ["a-b", "a.b"],
-      ["a-b-2", "a_b"],
+  it("files the eval under its journey on hosted Gauge, and tags it locally", async () => {
+    const gauge = await fakeGauge();
+    await runEvals(
+      [gaugeTarget({ journey: "onboarding", tags: ["launch"], trials: 1 })],
+      options(gauge, { gauge: { command: gauge.command, hosted: true } })
+    );
+    const [set] = JSON.parse(
+      await readFile(path.join(gauge.state, "evals.json"), "utf-8")
+    ) as { journey: unknown; tags: string[] }[];
+    expect(set?.journey).toStrictEqual({
+      id: "j_onboarding",
+      name: "onboarding",
+    });
+    expect(set?.tags).toContain("launch");
+
+    const local = await fakeGauge();
+    const report = await runEvals(
+      [gaugeTarget({ journey: "onboarding", trials: 1 })],
+      options(local)
+    );
+    expect(report.results.map((result) => result.status)).toStrictEqual([
+      "pass",
+      "pass",
     ]);
-    expect(caseKey("..", new Set())).toBe("prompt");
   });
 });
 

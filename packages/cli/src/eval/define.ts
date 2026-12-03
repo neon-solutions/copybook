@@ -181,6 +181,20 @@ export interface GaugeCriterion {
   rubric: string;
 }
 
+/**
+ * Hosted Gauge's agent journeys: the goal an agent has with the product.
+ * A workspace can add its own, so any name works.
+ */
+export const GAUGE_JOURNEYS = [
+  "onboarding",
+  "implementation",
+  "product-workflows",
+  "activation-cross-sell",
+  "maintenance",
+] as const;
+
+export type GaugeJourney = (typeof GAUGE_JOURNEYS)[number];
+
 export interface GaugeEvalOptions<S extends ParamsShape> {
   agents: readonly GaugeAgent[];
   criteria: readonly GaugeCriterion[];
@@ -188,13 +202,29 @@ export interface GaugeEvalOptions<S extends ParamsShape> {
   engine: "gauge";
   /** Names of inputs in the project's `gauge.json`, such as a skill or docs. */
   inputs?: readonly string[];
+  /**
+   * Where hosted Gauge files the eval: install and sign-up is `onboarding`,
+   * a feature built with the product is `implementation`, one workflow in
+   * the product is `product-workflows`, an upgrade or a second product is
+   * `activation-cross-sell`, and fixing or migrating is `maintenance`.
+   * A workspace's custom journey works too. Local Gauge has no journeys;
+   * the tags organize it there. See `GAUGE_JOURNEYS`.
+   */
+  journey?: string;
   /** Model pins for every agent. Each agent's default when omitted. */
   models?: readonly string[];
+  /** The eval set's name in Gauge. Defaults to the prompt id, then its title. */
+  name?: string;
   params?: () => Partial<InputValues<S>>;
   /** The share of trials that must pass. Defaults to 1. */
   passRate?: number;
   /** A public repo Gauge clones as the agent's starting directory. Empty otherwise. */
   repo?: { ref?: string; url: string };
+  /**
+   * Tags on the eval set, after the ones Copybook adds: `copybook`, the
+   * area from the id's first segment, and each placement.
+   */
+  tags?: readonly string[];
   timeoutMs?: number;
   /** How many sessions Gauge runs per agent. Defaults to 1. */
   trials?: number;

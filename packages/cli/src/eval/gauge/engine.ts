@@ -1,11 +1,13 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
 import { renderExample, toText } from "@copybook/core";
 import type { ParamsShape } from "@copybook/core";
 
 import type { GaugeAgent, GaugeEvalOptions } from "../define";
 import { findCached, readHistory } from "../history";
 import type { EvalResult, EvalTrial } from "../types";
-import { buildCaseSpecs } from "./cases";
-import type { GaugeCase } from "./cases";
 import {
   createGaugeCli,
   gaugeVersion,
@@ -13,10 +15,12 @@ import {
   localRuntimeProblem,
 } from "./cli";
 import type { GaugeCli, GaugeSettings } from "./cli";
+import { evalSetSpec, listEvalSets, syncEvalSet } from "./eval-sets";
+import type { SyncAction } from "./eval-sets";
 import { resolveJudge } from "./judge";
 import type { Judge } from "./judge";
-import { jobKey, runHosted, runLocal } from "./runs";
-import type { GaugeJob, RunContext, RunOutcome } from "./runs";
+import { errorMessage, jobKey, runHosted, runLocal } from "./runs";
+import type { EvalLaunch, GaugeJob, RunContext, RunOutcome } from "./runs";
 
 export interface GaugeRunSettings extends Omit<GaugeSettings, "judge"> {
   /** The `gauge` binary. Defaults to `gauge` on PATH. */
@@ -37,6 +41,8 @@ export interface GaugeEngineInput {
   force?: boolean;
   gauge?: GaugeRunSettings;
   historyDir?: string;
+  /** Called once the prompts' eval sets are saved in Gauge. */
+  onEvalSets?: (sets: readonly SyncedEvalSet[]) => void;
   onResult?: (result: EvalResult) => void;
   /** The prompt's values, filled the way Copybook's own runner fills them. */
   promptValues: (target: GaugeTarget) => Record<string, unknown>;
@@ -175,30 +181,100 @@ const renderPrompt = (target: GaugeTarget, input: GaugeEngineInput) =>
     renderExample(target.definition, { values: input.promptValues(target) })
   );
 
-/** Gauge cases for the pending jobs, one per prompt with all its agents. */
-const casesFor = (pending: readonly Job[], input: GaugeEngineInput) => {
-  const byTarget = new Map<
+/** The pending jobs grouped by prompt, each with the agents still to run. */
+const byPrompt = (pending: readonly Job[]) => {
+  const groups = new Map<
     string,
     { agents: GaugeAgent[]; target: GaugeTarget }
   >();
   for (const job of pending) {
-    const entry = byTarget.get(job.target.spec.id) ?? {
+    const entry = groups.get(job.target.spec.id) ?? {
       agents: [],
       target: job.target,
     };
     entry.agents.push(job.agent);
-    byTarget.set(job.target.spec.id, entry);
+    groups.set(job.target.spec.id, entry);
   }
-  return buildCaseSpecs(
-    [...byTarget.values()].map(({ agents, target }) => ({
-      agents,
-      id: target.spec.id,
-      options: target.spec.options,
-      prompt: renderPrompt(target, input),
-      trials: input.trials ?? target.spec.options.trials ?? 1,
-    }))
-  );
+  return [...groups.values()];
 };
+
+export interface SyncedEvalSet {
+  action: SyncAction;
+  evalId: string;
+  id: string;
+}
+
+/* oxlint-disable no-await-in-loop -- eval sets are created one at a time. */
+
+/**
+ * Creates or updates one Gauge eval set per prompt, named and tagged so
+ * Gauge groups them, and returns what to launch. A prompt whose eval set
+ * can't be saved fails with Gauge's message.
+ */
+const syncEvalSets = async (
+  cli: GaugeCli,
+  pending: readonly Job[],
+  input: GaugeEngineInput,
+  hosted: boolean
+) => {
+  const launches: EvalLaunch[] = [];
+  const synced: SyncedEvalSet[] = [];
+  const errors = new Map<string, string>();
+  const groups = byPrompt(pending);
+  const directory = await mkdtemp(path.join(os.tmpdir(), "copybook-gauge-"));
+  try {
+    const saved = await listEvalSets(cli);
+    for (const { agents, target } of groups) {
+      const { definition, spec } = target;
+      const { options } = spec;
+      try {
+        const set = await syncEvalSet(
+          cli,
+          evalSetSpec({
+            id: spec.id,
+            options,
+            placements: definition.placements ?? [],
+            prompt: renderPrompt(target, input),
+            ...(definition.title ? { title: definition.title } : {}),
+          }),
+          saved,
+          { directory, hosted }
+        );
+        synced.push({ action: set.action, evalId: set.id, id: spec.id });
+        launches.push({
+          agents: agents.map((agent) => ({
+            agent,
+            models: [...(options.models ?? [])],
+          })),
+          evalId: set.id,
+          id: spec.id,
+          inputs: options.inputs ?? [],
+          samples: input.trials ?? options.trials ?? 1,
+          timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+        });
+      } catch (error) {
+        for (const agent of agents) {
+          errors.set(
+            jobKey(spec.id, agent),
+            `Couldn't save the eval set: ${errorMessage(error)}`
+          );
+        }
+      }
+    }
+  } catch (error) {
+    for (const job of pending) {
+      errors.set(
+        jobKey(job.target.spec.id, job.agent),
+        `Couldn't list Gauge's eval sets: ${errorMessage(error)}`
+      );
+    }
+  } finally {
+    await rm(directory, { force: true, recursive: true });
+  }
+  return { errors, launches, synced };
+};
+
+/* oxlint-enable no-await-in-loop */
 
 const runJobs = (pending: readonly Job[], input: GaugeEngineInput) =>
   new Map<string, GaugeJob>(
@@ -259,8 +335,38 @@ const toResult = (
   };
 };
 
+/** Saves the eval sets, launches them, and merges sync errors into the outcome. */
+const syncAndRun = async (
+  cli: GaugeCli,
+  pending: readonly Job[],
+  input: GaugeEngineInput,
+  run: Pick<RunContext, "judge" | "runtimeImage" | "spent"> & {
+    hosted: boolean;
+  }
+): Promise<RunOutcome> => {
+  const { errors, launches, synced } = await syncEvalSets(
+    cli,
+    pending,
+    input,
+    run.hosted
+  );
+  input.onEvalSets?.(synced);
+  const { hosted, ...rest } = run;
+  const context: RunContext = {
+    ...rest,
+    cli,
+    jobs: runJobs(pending, input),
+    root: input.root,
+  };
+  const outcome = await (hosted ? runHosted : runLocal)(context, launches);
+  for (const [key, message] of errors) {
+    outcome.errors.set(key, message);
+  }
+  return outcome;
+};
+
 /**
- * Runs Gauge eval specs: renders each prompt, hands the cases to Gauge, has
+ * Runs Gauge eval specs: saves each prompt as a tagged Gauge eval set, launches it, has
  * the judge grade each local run, and maps every run to a Copybook trial.
  * Skips, with a reason, when Gauge, Docker, or the judge isn't available.
  */
@@ -327,24 +433,12 @@ export const runGaugeEvals = async (
     return results;
   }
 
-  const { ids, specs } = casesFor(pending, input);
-  const context: RunContext = {
-    cli,
-    ids,
-    jobs: runJobs(pending, input),
-    root: input.root,
+  const outcome = await syncAndRun(cli, pending, input, {
+    hosted: settings.hosted === true,
     spent,
     ...(judge ? { judge } : {}),
     ...(settings.runtimeImage ? { runtimeImage: settings.runtimeImage } : {}),
-  };
-  const timeoutOf = (item: GaugeCase) =>
-    targets.find((target) => target.spec.id === ids.get(item.key))?.spec.options
-      .timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const outcome = await (settings.hosted ? runHosted : runLocal)(
-    context,
-    specs,
-    timeoutOf
-  );
+  });
   for (const job of pending) {
     emit(toResult(job, outcome, versionOf(job)));
   }

@@ -4,9 +4,8 @@ import path from "node:path";
 
 import type { GaugeAgent } from "../define";
 import type { AssertionOutcome, EvalTrial } from "../types";
-import { agentFromGauge } from "./cases";
-import type { GaugeCase, GaugeCaseSpec } from "./cases";
 import type { GaugeCli } from "./cli";
+import { agentFromGauge } from "./eval-sets";
 import { analysisSubmission, judgePrompt, toVerdict } from "./judge";
 import type { FrozenCriterion, Judge, Verdict } from "./judge";
 
@@ -27,13 +26,25 @@ export interface TrialRecord {
 
 export interface RunContext {
   cli: GaugeCli;
-  /** Case key → prompt id. */
-  ids: ReadonlyMap<string, string>;
   jobs: ReadonlyMap<string, GaugeJob>;
   judge?: Judge;
   root: string;
   runtimeImage?: string;
   spent: { value: number };
+}
+
+/** One saved Gauge eval set to launch, for the agents that still need a run. */
+export interface EvalLaunch {
+  agents: readonly { agent: GaugeAgent; models: readonly string[] }[];
+  /** The Gauge eval set id. */
+  evalId: string;
+  /** The Copybook prompt id. */
+  id: string;
+  /** `gauge.json` inputs to attach. Local only: hosted saved evals take none. */
+  inputs: readonly string[];
+  /** Sessions per agent for this launch. */
+  samples: number;
+  timeoutMs: number;
 }
 
 /** Trials per job, and errors that stopped a job before any trial. */
@@ -101,26 +112,24 @@ const addRecord = (outcome: RunOutcome, key: string, record: TrialRecord) => {
   outcome.records.set(key, [...(outcome.records.get(key) ?? []), record]);
 };
 
-/** Marks every job in `item` as failed with `message`. */
-const failCase = (
-  context: RunContext,
+/** Marks every agent in `launch` as failed with `message`. */
+const failLaunch = (
   outcome: RunOutcome,
-  item: GaugeCase,
+  launch: EvalLaunch,
   message: string
 ) => {
-  const id = context.ids.get(item.key) ?? item.key;
-  for (const { agent } of item.config.agents) {
-    const name = agentFromGauge(agent);
-    if (name) {
-      outcome.errors.set(jobKey(id, name), message);
-    }
+  for (const { agent } of launch.agents) {
+    outcome.errors.set(jobKey(launch.id, agent), message);
   }
 };
 
-const jobFor = (context: RunContext, caseKey: string, gaugeAgent: string) => {
-  const id = context.ids.get(caseKey);
+const jobFor = (
+  context: RunContext,
+  launch: EvalLaunch,
+  gaugeAgent: string
+) => {
   const agent = agentFromGauge(gaugeAgent);
-  return id && agent ? context.jobs.get(jobKey(id, agent)) : undefined;
+  return agent ? context.jobs.get(jobKey(launch.id, agent)) : undefined;
 };
 
 const writeTranscript = async (
@@ -137,19 +146,26 @@ const writeTranscript = async (
   );
 };
 
-/** How long to let Gauge run `spec`: its sessions in waves of four, plus setup. */
-export const timeoutFor = (
-  spec: GaugeCaseSpec,
-  timeoutOf: (item: GaugeCase) => number
-) => {
-  let sessions = 0;
-  let longest = 0;
-  for (const item of spec.cases) {
-    sessions += item.config.agents.length * (item.config.sampleCount ?? 1);
-    longest = Math.max(longest, timeoutOf(item));
-  }
-  return Math.ceil(sessions / CONCURRENCY) * longest + SETUP_MARGIN_MS;
-};
+/** How long to let Gauge run a launch: its sessions in waves of four, plus setup. */
+export const timeoutFor = (launch: EvalLaunch) =>
+  Math.ceil((launch.agents.length * launch.samples) / CONCURRENCY) *
+    launch.timeoutMs +
+  SETUP_MARGIN_MS;
+
+/** `gauge run --eval` flags for the agents, samples, and inputs of this launch. */
+const launchFlags = (launch: EvalLaunch, local: boolean) => [
+  "run",
+  "--eval",
+  launch.evalId,
+  "--yes",
+  ...launch.agents.flatMap(({ agent, models }) => [
+    "--agent",
+    models.length > 0 ? `${agent}:${models.join(",")}` : agent,
+  ]),
+  "--samples",
+  String(launch.samples),
+  ...(local ? launch.inputs.flatMap((input) => ["--input", input]) : []),
+];
 
 const criterionName = (criteria: readonly FrozenCriterion[], id: string) =>
   criteria.find((criterion) => criterion.id === id)?.name ?? id;
@@ -353,49 +369,39 @@ const crashedTrial = (run: { id: string; sample: number }, error: unknown) => ({
   trial: run.sample,
 });
 
-/** Runs the cases in local Docker, one batch per spec, then judges each run. */
+/** Launches each eval set in local Docker, one at a time, then judges each run. */
 export const runLocal = async (
   context: RunContext,
-  specs: readonly GaugeCaseSpec[],
-  timeoutOf: (item: GaugeCase) => number
+  launches: readonly EvalLaunch[]
 ): Promise<RunOutcome> => {
   const outcome: RunOutcome = { errors: new Map(), records: new Map() };
-  const tmp = await mkdtemp(path.join(os.tmpdir(), "copybook-gauge-"));
-  try {
-    for (const [index, spec] of specs.entries()) {
-      const file = path.join(tmp, `cases-${index + 1}.json`);
-      await writeFile(file, JSON.stringify(spec, null, 2));
-      const image = context.runtimeImage
-        ? ["--runtime-image", context.runtimeImage]
-        : [];
-      let batch: LocalBatch | undefined;
-      try {
-        batch = await context.cli.json<LocalBatch>(
-          ["run", "--apply", file, "--yes", ...image],
-          { timeoutMs: timeoutFor(spec, timeoutOf) }
+  const image = context.runtimeImage
+    ? ["--runtime-image", context.runtimeImage]
+    : [];
+  for (const launch of launches) {
+    let batch: LocalBatch | undefined;
+    try {
+      batch = await context.cli.json<LocalBatch>(
+        [...launchFlags(launch, true), ...image],
+        { timeoutMs: timeoutFor(launch) }
+      );
+    } catch (error) {
+      // A killed batch can leave sessions behind; Gauge keeps the evidence.
+      await context.cli.run(["cleanup"]);
+      failLaunch(outcome, launch, errorMessage(error));
+    }
+    for (const run of batch?.runs ?? []) {
+      const job = jobFor(context, launch, run.agent);
+      if (job) {
+        const trial = await judgeLocalRun(context, job, run).catch(
+          (error: unknown) => crashedTrial(run, error)
         );
-      } catch (error) {
-        // A killed batch can leave sessions behind; Gauge keeps the evidence.
-        await context.cli.run(["cleanup"]);
-        for (const item of spec.cases) {
-          failCase(context, outcome, item, errorMessage(error));
-        }
-      }
-      for (const run of batch?.runs ?? []) {
-        const job = jobFor(context, run.case, run.agent);
-        if (job) {
-          const trial = await judgeLocalRun(context, job, run).catch(
-            (error: unknown) => crashedTrial(run, error)
-          );
-          addRecord(outcome, jobKey(job.id, job.agent), {
-            sample: run.sample,
-            trial,
-          });
-        }
+        addRecord(outcome, jobKey(job.id, job.agent), {
+          sample: run.sample,
+          trial,
+        });
       }
     }
-  } finally {
-    await rm(tmp, { force: true, recursive: true });
   }
   return outcome;
 };
@@ -424,36 +430,26 @@ const hostedTrial = (run: HostedRun, sample: number): EvalTrial => {
   };
 };
 
-/** Runs one hosted request for `item` and records its runs. */
-const runHostedCase = async (
+/** Launches one eval set on hosted Gauge and records its runs. */
+const runHostedLaunch = async (
   context: RunContext,
   outcome: RunOutcome,
-  item: GaugeCase,
-  file: string,
-  timeoutMs: number
+  launch: EvalLaunch
 ) => {
-  const launch = await context.cli.json<{ runRequestId?: string }>([
-    "run",
-    "--apply",
-    file,
-    "--yes",
-  ]);
-  if (!launch.runRequestId) {
-    failCase(
-      context,
-      outcome,
-      item,
-      "Hosted Gauge didn't start a run request."
-    );
+  const started = await context.cli.json<{ runRequestId?: string }>(
+    launchFlags(launch, false)
+  );
+  if (!started.runRequestId) {
+    failLaunch(outcome, launch, "Hosted Gauge didn't start a run request.");
     return;
   }
   const request = await context.cli.json<HostedRequest>(
-    ["run", "wait", launch.runRequestId],
-    { timeoutMs }
+    ["run", "wait", started.runRequestId],
+    { timeoutMs: timeoutFor(launch) }
   );
   const samples = new Map<string, number>();
   for (const run of request.batches.flatMap((batch) => batch.runs)) {
-    const job = jobFor(context, item.key, run.agent);
+    const job = jobFor(context, launch, run.agent);
     if (job) {
       const sample = (samples.get(job.agent) ?? 0) + 1;
       samples.set(job.agent, sample);
@@ -473,38 +469,20 @@ const runHostedCase = async (
     }
   }
   if (request.error) {
-    failCase(context, outcome, item, request.error);
+    failLaunch(outcome, launch, request.error);
   }
 };
 
-/**
- * Hosted Gauge judges runs itself. Each case gets its own request, because
- * hosted runs don't name the case they came from.
- */
+/** Hosted Gauge judges runs itself. */
 export const runHosted = async (
   context: RunContext,
-  specs: readonly GaugeCaseSpec[],
-  timeoutOf: (item: GaugeCase) => number
+  launches: readonly EvalLaunch[]
 ): Promise<RunOutcome> => {
   const outcome: RunOutcome = { errors: new Map(), records: new Map() };
-  const tmp = await mkdtemp(path.join(os.tmpdir(), "copybook-gauge-"));
-  try {
-    for (const item of specs.flatMap((spec) => spec.cases)) {
-      const spec: GaugeCaseSpec = { cases: [item], version: 2 };
-      const file = path.join(tmp, `${item.key}.json`);
-      await writeFile(file, JSON.stringify(spec));
-      await runHostedCase(
-        context,
-        outcome,
-        item,
-        file,
-        timeoutFor(spec, timeoutOf)
-      ).catch((error: unknown) => {
-        failCase(context, outcome, item, errorMessage(error));
-      });
-    }
-  } finally {
-    await rm(tmp, { force: true, recursive: true });
+  for (const launch of launches) {
+    await runHostedLaunch(context, outcome, launch).catch((error: unknown) => {
+      failLaunch(outcome, launch, errorMessage(error));
+    });
   }
   return outcome;
 };

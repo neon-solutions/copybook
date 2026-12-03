@@ -12,6 +12,7 @@ metaDescription: "What changed in each release of @copybook/core and @copybook/c
 - `copybook eval --engine gauge` runs locally, without `CI=true` or `--unsafe-local`, because agents run in containers and the judge has no tools. `--engine copybook` runs only Copybook-engine evals, and `--hosted` runs Gauge evals on hosted Gauge. The new `gauge` config option sets `hosted`, `judge`, `runtimeImage`, and `telemetry`.
 - Eval results have an `engine` field. A Gauge eval that can't run, because the Gauge CLI isn't installed, Docker isn't running, or the runtime isn't pulled, is skipped with a reason that says how to fix it.
 - `copybook report` adds an "Agent evals" table to the PR comment when there are eval results.
+- Each prompt with a Gauge eval becomes one saved eval set in Gauge, named `<id> · <title>` and tagged `copybook`, with its area, its placements, and the eval's `tags`. A new `journey` option files it under a hosted Gauge journey such as `onboarding`. When the prompt changes, Copybook updates the same eval set, so Gauge keeps one history per prompt across revisions.
 - Studio shows a Gauge badge on Gauge results, with each criterion's verdict and the judge's reasoning.
 
 **New in the components:**

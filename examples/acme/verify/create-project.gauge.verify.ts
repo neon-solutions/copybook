@@ -26,5 +26,6 @@ export const createProjectGauge = defineEval(setUpWithAgent, {
     },
   ],
   engine: "gauge",
+  journey: "onboarding",
   trials: 1,
 });

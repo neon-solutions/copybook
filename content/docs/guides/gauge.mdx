@@ -49,6 +49,8 @@ export const createProjectGauge = defineEval(setUpWithAgent, {
     },
   ],
   repo: { url: "https://github.com/acme/starter", ref: "main" },
+  journey: "onboarding",
+  tags: ["launch"],
   trials: 3,
   passRate: 0.67,
 });
@@ -65,6 +67,9 @@ export const createProjectGauge = defineEval(setUpWithAgent, {
 | `repo` | A public repo Gauge clones as the agent's starting directory. Without it, the agent starts in an empty directory. |
 | `inputs` | Names of inputs from the project's `gauge.json`: a `skill`, an `npm-package`, `files`, or a `web-fixture`. |
 | `models` | Model pins for the agents. Each agent's default is used otherwise. |
+| `journey` | Where hosted Gauge files the eval: `onboarding`, `implementation`, `product-workflows`, `activation-cross-sell`, `maintenance`, or one of your own. See [How prompts are organized in Gauge](#how-prompts-are-organized-in-gauge). |
+| `tags` | Tags on the eval set, after the ones Copybook adds. |
+| `name` | The eval set's name in Gauge. Defaults to the prompt id, then its title. |
 | `timeoutMs` | How long a run may take. |
 
 Gauge specs have no `assert`, `shims`, or `fixture`. Those check a local sandbox, and a Gauge agent runs in its own container.
@@ -96,6 +101,23 @@ export default defineConfig({
   verify: ["verify/**/*.verify.ts"],
   gauge: { judge: "codex" },
 });
+```
+
+## How prompts are organized in Gauge
+
+Each prompt with a Gauge eval becomes one saved **eval set** in Gauge, so its runs, verdicts, and pass rate stay together instead of piling up in one place. Copybook creates the eval set on the first run and keeps it in sync after that:
+
+- **Name.** The prompt id, then its title, such as `console.create-project.agent · Set up Acme with your coding agent`. Sorted by name, prompts group by area. Copybook finds its eval sets again by the id at the start of the name.
+- **Tags.** `copybook` on every eval set Copybook manages, the area from the id's first segment (`console`), each placement (`console/create-project/done`), then the eval's own `tags`.
+- **Journey.** On hosted Gauge, `journey` files the eval under the goal it measures. Install and sign-up is `onboarding`, a feature built with your product is `implementation`, one workflow in the product is `product-workflows`, an upgrade or a second product is `activation-cross-sell`, and fixing or migrating is `maintenance`. Local Gauge has no journeys, so the tags organize it there. If you move an eval to a journey by hand in Gauge and the spec has none, Copybook leaves it there.
+- **Revisions.** When the prompt's text, criteria, agents, or repo change, Copybook edits the same eval set, and Gauge starts a new revision. A prompt's whole history stays in one place, and criteria that keep their name keep their id.
+
+To browse them:
+
+```sh
+gauge eval list --local              # every eval set, with its tags and pass rates
+gauge run list --eval <id> --local   # one prompt's runs
+gauge eval list --journey onboarding # hosted: one journey's evals
 ```
 
 ## Read the results
