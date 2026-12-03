@@ -1,0 +1,136 @@
+---
+title: Gauge
+description: Run prompts through coding agents in Gauge and judge each run against criteria.
+metaTitle: "Evaluate prompts with Gauge, locally in Docker"
+metaDescription: Copybook evals, powered by Gauge. Run every prompt through Claude Code or Codex in Docker, judge each run against criteria, and see results on every PR.
+---
+
+Copybook knows every prompt in your product and where it's shown. [Gauge](https://github.com/gauge-sh/gauge-cli) checks whether a coding agent can actually finish the task a prompt asks for. Together they close the loop: a prompt changes in a pull request, an agent runs it in Gauge, and the verdict shows up in the PR, the CLI, and Studio.
+
+Gauge is a second engine for [evals](/docs/guides/evals). It's opt-in, and Copybook's own engine stays the default. Both are open source and free. Bring your own API key or use your Claude Code or Codex subscription. Hosted Gauge is optional.
+
+## Set it up with one prompt
+
+Paste this into your coding agent. It installs Gauge, writes an eval for each prompt, runs them, and reports back.
+
+<GaugeSetupDemo />
+
+## Requirements
+
+- Docker, running. Gauge starts each agent in its own container.
+- Node 22.13 or later.
+- The Gauge CLI: `npm i -g @withgauge/cli`, then `gauge local runtime pull` for the runtime image.
+- A login for the agents you evaluate: a Claude Code login, `ANTHROPIC_API_KEY`, or `CLAUDE_CODE_OAUTH_TOKEN` for Claude Code, and a Codex login or `OPENAI_API_KEY` for Codex.
+
+Copybook runs `gauge init --local` in the project root the first time, if there's no Gauge workspace yet. Add `.gauge/` to `.gitignore`: it's Gauge's private local state, with every run's transcript.
+
+## Write a Gauge eval
+
+A Gauge eval has `engine: "gauge"` and natural-language criteria instead of assertions. Put it in a file that `verify` in `copybook.config.ts` matches.
+
+```ts title="verify/create-project.gauge.verify.ts"
+import { defineEval } from "@copybook/cli";
+
+import { setUpWithAgent } from "../src/create-project";
+
+export const createProjectGauge = defineEval(setUpWithAgent, {
+  engine: "gauge",
+  agents: ["claude-code", "codex"],
+  criteria: [
+    {
+      name: "Installs the CLI",
+      rubric:
+        "Runs npm i -g acme@latest, or npx acme@latest when the global install fails.",
+    },
+    {
+      name: "Deploys",
+      rubric:
+        "Runs acme deploy after acme init, and .env.local has a DATABASE_URL.",
+    },
+  ],
+  repo: { url: "https://github.com/acme/starter", ref: "main" },
+  trials: 3,
+  passRate: 0.67,
+});
+```
+
+| Option | Description |
+| --- | --- |
+| `engine` | `"gauge"`. Leave it out for Copybook's own engine. |
+| `agents` | `claude-code`, `codex`, `opencode`, or `pi`. |
+| `criteria` | `{ name, rubric }` pairs. Each run is judged against every one. |
+| `params` | Values for the prompt's params, as in any eval. |
+| `trials` | Runs per agent, called samples in Gauge. Defaults to 1. |
+| `passRate` | The share of runs that must pass. Defaults to 1. |
+| `repo` | A public repo Gauge clones as the agent's starting directory. Without it, the agent starts in an empty directory. |
+| `inputs` | Names of inputs from the project's `gauge.json`: a `skill`, an `npm-package`, `files`, or a `web-fixture`. |
+| `models` | Model pins for the agents. Each agent's default is used otherwise. |
+| `timeoutMs` | How long a run may take. |
+
+Gauge specs have no `assert`, `shims`, or `fixture`. Those check a local sandbox, and a Gauge agent runs in its own container.
+
+### Good criteria
+
+The agent in Gauge sees only the prompt, the inputs, and its starting directory. It doesn't see your repo. The judge sees only the run.
+
+- Write each criterion as an outcome you can observe in the result: files, output, or state. Judge the result, not the exact commands or flags.
+- Include any reference facts the judge needs, such as the expected file or value.
+- Keep them independent, so one failure doesn't fail the rest.
+- Everything a prompt names must exist in the starting state, through `repo` or `inputs`, or be in the prompt.
+
+## Run it
+
+```bash
+npx copybook eval --engine gauge
+```
+
+Gauge evals run on your machine, without `CI=true` or `--unsafe-local`. Each agent runs in a Docker container, and Copybook's judge runs your Claude Code or Codex with every tool turned off, so it only reads the transcript. Set `gauge.judge` to choose which one judges.
+
+- `--engine gauge` runs only Gauge evals, and `--engine copybook` only Copybook's. Without `--engine`, outside CI, Copybook-engine evals are skipped with a warning and Gauge evals run.
+- `--hosted` runs on hosted Gauge instead, where Gauge judges the runs. It needs a Gauge account (`gauge auth login` or `GAUGE_API_TOKEN`) and uses Gauge credits.
+- `--only`, `--agent`, `--trials`, `--budget-usd`, `--changed`, `--base`, `--history-dir`, `--force`, and `--json` work the same as for any eval.
+
+```ts title="copybook.config.ts"
+export default defineConfig({
+  content: ["src/**/*.ts"],
+  verify: ["verify/**/*.verify.ts"],
+  gauge: { judge: "codex" },
+});
+```
+
+## Read the results
+
+- **CLI.** Each prompt and agent gets a line with its pass rate, and every failed criterion is listed with the judge's reasoning.
+- **JSON.** Results go to `.copybook/results/eval.json` with `engine: "gauge"` and agents named `gauge:claude-code` and `gauge:codex`. Each Gauge run is a trial, and each criterion is an assertion whose message is the judge's reasoning.
+- **Transcripts.** They're saved to `.copybook/results/evals/<id>/gauge-<agent>-<n>.log`. Each trial records its Gauge run id, so `gauge run get <id> --local` shows the same run.
+- **Studio.** Results get a Gauge badge, with each criterion's verdict and reasoning under the run.
+- **Pull requests.** `copybook report` adds an "Agent evals" table to the PR comment when there are eval results.
+- **Gauge.** `gauge watch --local` shows running and past sessions live. The verdicts are saved into Gauge too, so `gauge run insight <id> --local` and Gauge's own comparisons show them.
+
+## Privacy
+
+Local runs stay on your machine, in `.gauge/` and `.copybook/`. Credentials are mounted into each container read-only and never written to files. Copybook turns Gauge's telemetry off by setting `GAUGE_TELEMETRY_DISABLED=1`; set `gauge.telemetry` to `true` to share Gauge's anonymous usage data. Hosted runs send the prompt and inputs to Gauge.
+
+## Troubleshooting
+
+A Gauge eval that can't run is skipped, not failed, and the exit code stays 0.
+
+| Reason | Fix |
+| --- | --- |
+| The Gauge CLI isn't installed | `npm i -g @withgauge/cli` |
+| Docker isn't running | Start Docker Desktop, or the Docker daemon. |
+| The Gauge runtime isn't pulled | `gauge local runtime pull` |
+| No login for an agent | Sign in to Claude Code or Codex, or set its API key. |
+
+## In CI
+
+The repository's `evals.yml` workflow has an optional `gauge` job. GitHub's runners have Docker. It installs the Gauge CLI and Claude Code, pulls the runtime, and runs `copybook eval --engine gauge` with `ANTHROPIC_API_KEY`. It runs nightly when the `RUN_GAUGE_EVALS` variable is `true`, on demand, and on pull requests with the `run-evals` label. See [CI](/docs/guides/ci).
+
+## Options
+
+| Config | Description |
+| --- | --- |
+| `gauge.hosted` | Run on hosted Gauge by default. `--hosted` does the same for one run. |
+| `gauge.judge` | `claude-code` or `codex`. Defaults to `claude-code`. |
+| `gauge.runtimeImage` | A custom Gauge runtime image, built from the standard one. |
+| `gauge.telemetry` | `true` to keep Gauge's telemetry on. Defaults to `false`. |

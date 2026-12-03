@@ -22,10 +22,13 @@ export const formatEvalResult = (result: EvalResult) => {
     if (trial.passed) {
       continue;
     }
+    const run = trial.gaugeRunId
+      ? pc.dim(` (gauge run ${trial.gaugeRunId})`)
+      : "";
     lines.push(
-      pc.red(
+      `${pc.red(
         `    trial ${trial.trial}: ${trial.error ?? (trial.timedOut ? "agent timed out" : "")}`
-      )
+      )}${run}`
     );
     for (const assertion of failed) {
       lines.push(

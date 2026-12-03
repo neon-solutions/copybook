@@ -143,10 +143,12 @@ export const assertThat = (
   check: Assertion["check"]
 ): Assertion => ({ check, name });
 
-export interface EvalOptions<S extends ParamsShape, V> {
+export interface CopybookEvalOptions<S extends ParamsShape, V> {
   /** Agents by name (`claude-code`, `codex`, `literal`) or adapters. */
   agents: readonly (AgentAdapter | string)[];
   assert: readonly Assertion[];
+  /** Copybook's own runner, the default. */
+  engine?: "copybook";
   /** Extra environment variables for the agent and assertions. */
   env?: Record<string, string>;
   fixture?: Fixture<V>;
@@ -165,6 +167,44 @@ export interface EvalOptions<S extends ParamsShape, V> {
   /** How many times each agent runs the prompt. Defaults to 1. */
   trials?: number;
 }
+
+/** The coding agents Gauge runs locally. */
+export type GaugeAgent = "claude-code" | "codex" | "opencode" | "pi";
+
+/** One success criterion, judged from the run's transcript and diff. */
+export interface GaugeCriterion {
+  name: string;
+  /**
+   * What to verify, with any reference facts the judge needs. It doesn't
+   * see the prompt's source or your repo, only the run.
+   */
+  rubric: string;
+}
+
+export interface GaugeEvalOptions<S extends ParamsShape> {
+  agents: readonly GaugeAgent[];
+  criteria: readonly GaugeCriterion[];
+  /** Runs the prompt through Gauge, in Docker, instead of Copybook's runner. */
+  engine: "gauge";
+  /** Names of inputs in the project's `gauge.json`, such as a skill or docs. */
+  inputs?: readonly string[];
+  /** Model pins for every agent. Each agent's default when omitted. */
+  models?: readonly string[];
+  params?: () => Partial<InputValues<S>>;
+  /** The share of trials that must pass. Defaults to 1. */
+  passRate?: number;
+  /** A public repo Gauge clones as the agent's starting directory. Empty otherwise. */
+  repo?: { ref?: string; url: string };
+  timeoutMs?: number;
+  /** How many sessions Gauge runs per agent. Defaults to 1. */
+  trials?: number;
+}
+
+export type EvalOptions<S extends ParamsShape, V> =
+  | CopybookEvalOptions<S, V>
+  | GaugeEvalOptions<S>;
+
+export type EvalEngine = "copybook" | "gauge";
 
 export interface EvalSpec {
   readonly [EVAL]: true;
@@ -186,3 +226,11 @@ export const defineEval = <S extends ParamsShape, V = undefined>(
 
 export const isEvalSpec = (value: unknown): value is EvalSpec =>
   typeof value === "object" && value !== null && EVAL in value;
+
+export const engineOf = (spec: EvalSpec): EvalEngine =>
+  spec.options.engine ?? "copybook";
+
+export const isGaugeSpec = (
+  spec: EvalSpec
+): spec is EvalSpec & { readonly options: GaugeEvalOptions<ParamsShape> } =>
+  spec.options.engine === "gauge";

@@ -21,7 +21,25 @@ describe(loadConfigSource, () => {
     expect(config.usage).toStrictEqual({ include: ["app/**/*.tsx"] });
   });
 
+  it("accepts Gauge settings", async () => {
+    const config = await load(
+      `{ content: ["a.ts"], gauge: { judge: "codex", telemetry: false } }`
+    );
+
+    expect(config.gauge).toStrictEqual({ judge: "codex", telemetry: false });
+  });
+
   it.each([
+    [
+      "an unknown Gauge judge",
+      `{ content: ["a.ts"], gauge: { judge: "cursor" } }`,
+      '`gauge.judge` must be "claude-code" or "codex".',
+    ],
+    [
+      "gauge.hosted as a string",
+      `{ content: ["a.ts"], gauge: { hosted: "yes" } }`,
+      "`gauge.hosted` must be true or false.",
+    ],
     [
       "usage as an array",
       `{ content: ["a.ts"], usage: ["app/**/*.tsx"] }`,

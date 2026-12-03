@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { bundleAndImport } from "./bundle";
 import { CopybookError } from "./errors";
+import type { GaugeSettings } from "./eval/gauge/cli";
 
 export interface PlacementInfo {
   description?: string;
@@ -62,6 +63,8 @@ export interface Config {
   content?: string[];
   /** Globs to leave out, even when `content` matches them. */
   exclude?: string[];
+  /** Settings for Gauge evals (`defineEval(prompt, { engine: "gauge" })`). */
+  gauge?: GaugeSettings;
   /** Directories of Markdown prompts. Each file is its own snapshot. */
   markdown?: MarkdownSource[];
   /**
@@ -162,6 +165,30 @@ const isUsage = (value: unknown): value is Config["usage"] => {
   );
 };
 
+const GAUGE_JUDGES = new Set(["claude-code", "codex"]);
+
+const gaugeSettingsProblem = (gauge: unknown): string | undefined => {
+  if (gauge === undefined) {
+    return undefined;
+  }
+  if (typeof gauge !== "object" || gauge === null || Array.isArray(gauge)) {
+    return '`gauge` must be an object like { judge: "claude-code" }.';
+  }
+  const { hosted, judge, runtimeImage, telemetry } = gauge as GaugeSettings;
+  if (judge !== undefined && !GAUGE_JUDGES.has(judge)) {
+    return '`gauge.judge` must be "claude-code" or "codex".';
+  }
+  for (const [name, value] of Object.entries({ hosted, telemetry })) {
+    if (value !== undefined && typeof value !== "boolean") {
+      return `\`gauge.${name}\` must be true or false.`;
+    }
+  }
+  if (runtimeImage !== undefined && typeof runtimeImage !== "string") {
+    return "`gauge.runtimeImage` must be a Docker image reference.";
+  }
+  return undefined;
+};
+
 /** What's wrong with the first malformed list field, if any. */
 const listFieldProblem = (config: Config): string | undefined => {
   const lists = {
@@ -184,6 +211,10 @@ const listFieldProblem = (config: Config): string | undefined => {
         return `\`markdown[${index}].${name}\` must be an array of strings.`;
       }
     }
+  }
+  const gaugeProblem = gaugeSettingsProblem(config.gauge);
+  if (gaugeProblem) {
+    return gaugeProblem;
   }
   if (config.usage !== undefined && !isUsage(config.usage)) {
     return "`usage` must be an object like { include: [...globs], exclude?: [...globs] }.";

@@ -25,7 +25,8 @@ Run `pnpm exec copybook status --json`, or call the `status` tool of the `copybo
 - Every required param needs an `.example()` or a `.default()`.
 - Embed commands in prompts with `t.cmd(...)` instead of retyping them.
 - Never edit snapshot files by hand. `snapshot` writes them.
-- Ask before `snapshot --prune`, which deletes files, and `test --tier run`, which runs commands for real. `eval` runs only in CI.
+- Ask before `snapshot --prune`, which deletes files, and `test --tier run`, which runs commands for real. Copybook-engine evals (`eval`) run only in CI. Gauge evals (`eval --engine gauge`) run agents in Docker, so they also run locally; ask before running them, since agents use credits or a subscription.
+- To check that an agent can follow a prompt, write a Gauge eval: `defineEval(prompt, { engine: "gauge", agents: ["claude-code"], criteria: [{ name, rubric }] })` in a file the config's `verify` globs match, then run `pnpm exec copybook eval --engine gauge`. See https://copybook.dev/docs/guides/gauge.
 
 ## Reference
 

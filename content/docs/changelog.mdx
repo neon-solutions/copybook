@@ -6,6 +6,14 @@ metaDescription: "What changed in each release of @copybook/core and @copybook/c
 
 ## Unreleased
 
+**New in `@copybook/cli`:**
+
+- Evals have a second engine, [Gauge](/docs/guides/gauge). `defineEval(prompt, { engine: "gauge", agents, criteria })` runs the prompt through Claude Code, Codex, OpenCode, or Pi in a Docker container with Gauge, and Copybook judges each run against the criteria with your own Claude Code or Codex. Copybook's engine stays the default.
+- `copybook eval --engine gauge` runs locally, without `CI=true` or `--unsafe-local`, because agents run in containers and the judge has no tools. `--engine copybook` runs only Copybook-engine evals, and `--hosted` runs Gauge evals on hosted Gauge. The new `gauge` config option sets `hosted`, `judge`, `runtimeImage`, and `telemetry`.
+- Eval results have an `engine` field. A Gauge eval that can't run, because the Gauge CLI isn't installed, Docker isn't running, or the runtime isn't pulled, is skipped with a reason that says how to fix it.
+- `copybook report` adds an "Agent evals" table to the PR comment when there are eval results.
+- Studio shows a Gauge badge on Gauge results, with each criterion's verdict and the judge's reasoning.
+
 **New in the components:**
 
 - The components are in shadcn's [registry directory](https://ui.shadcn.com/docs/directory) as `@copybook`, so `npx shadcn@latest add @copybook/agent-prompt` installs one with no `components.json` setup. The install commands in the docs use these names. Full URLs such as `https://copybook.dev/r/agent-prompt.json` still work.

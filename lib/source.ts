@@ -4,6 +4,7 @@ import { metaSchema, pageSchema } from "fumadocs-core/source/schema";
 import { defineDocs } from "fumadocs-mdx/macro";
 import { z } from "zod";
 
+import { gaugeSetupPrompt } from "@/content/definitions/gauge";
 import {
   init,
   packageManagers,
@@ -49,6 +50,11 @@ const fence = (lang: string, body: string) => `\`\`\`${lang}\n${body}\n\`\`\``;
 
 /** Demos with a text form. The rest become a link to their page. */
 const DEMO_MARKDOWN: Record<string, () => string> = {
+  GaugeSetupDemo: () =>
+    [
+      "Paste this prompt into your coding agent:",
+      fence("text", toText(render(gaugeSetupPrompt))),
+    ].join("\n\n"),
   GetStartedDemo: () =>
     [
       "Paste this prompt into your coding agent:",

@@ -36,7 +36,7 @@ const PROBLEMS = [
   },
   {
     docs: "/docs/guides/evals",
-    fix: "`copybook eval` runs each prompt through Claude Code or Codex in a sandbox, several times, and checks the commands the agent ran and the files it left against a pass rate.",
+    fix: "`copybook eval` runs each prompt through Claude Code or Codex in a sandbox, several times, and checks the commands the agent ran and the files it left against a pass rate. With Gauge, it runs them locally in Docker and judges each run against criteria.",
     pain: "The setup prompt worked with last month's agent.",
   },
   {

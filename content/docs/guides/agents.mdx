@@ -105,6 +105,7 @@ These docs are written for agents too:
 
 - **Without asking**: read everything, render, write snapshots, and run the syntax and typecheck tests, from the CLI, MCP, or Studio.
 - **Ask first**: `snapshot --prune` deletes files, `test --tier run` executes commands for real, and `init` installs packages.
-- **CI only**: `eval` gives prompts to agents with their permission prompts bypassed. See [Evals](/docs/guides/evals).
+- **CI only**: `eval` with Copybook's engine gives prompts to agents with their permission prompts bypassed. See [Evals](/docs/guides/evals).
+- **Locally too**: `eval --engine gauge` runs each agent in a Docker container through [Gauge](/docs/guides/gauge), and the judge has no tools, so agents can run it on your machine.
 
 Studio only takes writes from localhost: it rejects other hosts and cross-site requests, and it's read-only when it listens beyond `127.0.0.1`.

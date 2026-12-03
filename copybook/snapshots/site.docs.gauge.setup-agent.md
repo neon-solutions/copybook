@@ -1,0 +1,22 @@
+---
+id: site.docs.gauge.setup-agent
+kind: prompt
+title: "Turn on Gauge evals with a coding agent"
+source: content/definitions/gauge.ts#gaugeSetupPrompt
+placements:
+  - site/docs/gauge
+params: {}
+embeds: []
+hash: sha256:4131dd6cb31060e1
+---
+
+Turn on Gauge evals for the prompts in this project. Copybook runs each prompt through a coding agent in Gauge, locally in Docker, then judges the run against criteria. Read https://copybook.dev/docs/guides/gauge.md first.
+1. Check that Docker is running and Node is 22.13 or later. If either is missing, stop and tell me what to install.
+2. Run npm i -g @withgauge/cli, then gauge local runtime pull.
+3. Check for a Claude Code login or ANTHROPIC_API_KEY, or a Codex login or OPENAI_API_KEY. If there's none, ask me which to use. Never write a key into a file.
+4. Add `.gauge/` to .gitignore. It's Gauge's private local state.
+5. Run npx copybook status --json and list the prompts it finds.
+6. For each prompt without a Gauge eval, write `verify/<id>.gauge.verify.ts` with `defineEval(prompt, { engine: "gauge", agents: ["claude-code"], criteria })`. Give it 2 to 4 criteria, each an outcome you can observe in the result, taken from what the prompt asks the agent to do. If the prompt assumes an existing project, set `repo` to a public repo the agent can start from. Add `verify: ["verify/**/*.verify.ts"]` to copybook.config.ts if it's missing.
+7. Run npx copybook eval --engine gauge --trials 1.
+8. Summarize which prompts passed and failed, with each criterion's verdict and reasoning. Suggest fixes for the failing prompts, but don't edit a prompt without asking me.
+9. Offer to add the Gauge job to CI.

@@ -52,7 +52,7 @@ export const getStarted = definePrompt({
 | Package | Description |
 | --- | --- |
 | `@copybook/core` | Isomorphic, zero-dependency definitions and rendering. This is what your product imports. |
-| `@copybook/cli` | `list`, `snapshot`, `check`, `test`, `eval`, `usages`, `report`, and `studio`. |
+| `@copybook/cli` | `list`, `snapshot`, `check`, `test`, `eval`, `usages`, `report`, and `studio`. `eval --engine gauge` runs prompts through [Gauge](https://github.com/gauge-sh/gauge-cli) in Docker and judges each run against criteria. |
 | Registry components | shadcn components for agent prompts, code variants, and command tabs, listed in shadcn's [registry directory](https://ui.shadcn.com/docs/directory) as `@copybook`. |
 
 ```bash
@@ -67,6 +67,7 @@ npx copybook snapshot   # rendered snapshots; commit them
 npx copybook check      # CI: fail when a snapshot is stale
 npx copybook test       # parse, typecheck, and run snippets
 npx copybook eval       # give prompts to coding agents (CI only)
+npx copybook eval --engine gauge   # run prompts through Gauge locally in Docker
 npx copybook studio     # browse everything locally
 ```
 

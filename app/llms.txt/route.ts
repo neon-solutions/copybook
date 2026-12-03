@@ -29,6 +29,8 @@ Read, list, and search these docs over MCP: ${docsMcp.url}
 
 \`copybook init\` sets up coding agents: an \`AGENTS.md\` section, the Copybook skill, and the \`copybook\` MCP server in \`.mcp.json\` (\`npx --no copybook mcp\`, with tools ${projectMcp.tools.join(", ")}). Guide: ${siteConfig.url}/docs/guides/agents.md
 
+Gauge evals (\`copybook eval --engine gauge\`) run each prompt through Claude Code or Codex in Docker and judge the run against criteria. Unlike Copybook-engine evals, they run locally too. Guide: ${siteConfig.url}/docs/guides/gauge.md
+
 ## CLI commands
 
 ${commandsMarkdown()}

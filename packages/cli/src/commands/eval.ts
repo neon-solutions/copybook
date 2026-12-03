@@ -7,9 +7,12 @@ import type { Command } from "commander";
 
 import { changedIds } from "../changes";
 import { CopybookError } from "../errors";
+import { engineOf } from "../eval/define";
+import type { EvalEngine, EvalSpec } from "../eval/define";
 import { appendHistory } from "../eval/history";
 import { formatEvalResult, summarizeEvals } from "../eval/reporters";
 import { runEvals } from "../eval/runner";
+import type { EvalRunOptions } from "../eval/runner";
 import { selectEvalTargets } from "../eval/select";
 import { loadProject } from "../load";
 import { formatNextActions, nextActions } from "../next-actions";
@@ -32,8 +35,10 @@ interface EvalCommandOptions {
   budgetUsd?: string;
   changed?: boolean;
   config?: string;
+  engine?: string;
   force?: boolean;
   historyDir?: string;
+  hosted?: boolean;
   json?: boolean;
   only?: string[];
   trials?: string;
@@ -47,8 +52,53 @@ const gitSha = async (root: string) => {
   return result?.stdout.trim();
 };
 
-const UNSAFE_MESSAGE = `Evals give coding agents full permissions in a sandbox directory, which isn't isolated from your machine.
-Run them in CI (CI=true), or pass --unsafe-local if you accept that.`;
+const UNSAFE_MESSAGE = `Copybook-engine evals give coding agents full permissions in a sandbox directory, which isn't isolated from your machine.
+Run them in CI (CI=true), or pass --unsafe-local if you accept that. Gauge evals (--engine gauge) run agents in Docker, so they also run locally.`;
+
+/**
+ * The specs this run can evaluate. Outside CI only Gauge specs run, since
+ * Gauge sandboxes agents in Docker; Copybook-engine specs are skipped with a
+ * warning, or the run stops when nothing else is left.
+ */
+export const selectSpecs = (
+  loaded: readonly EvalSpec[],
+  engine: EvalEngine | undefined,
+  trusted: boolean
+) => {
+  const specs = engine
+    ? loaded.filter((spec) => engineOf(spec) === engine)
+    : [...loaded];
+  if (trusted) {
+    return { engineWarnings: [], specs };
+  }
+  const local = specs.filter((spec) => engineOf(spec) === "gauge");
+  if (local.length === 0) {
+    throw new CopybookError("EVAL_OUTSIDE_CI", UNSAFE_MESSAGE);
+  }
+  const skipped = specs.length - local.length;
+  const engineWarnings =
+    skipped > 0
+      ? [
+          `Skipped ${skipped} Copybook-engine eval${skipped === 1 ? "" : "s"}: they run only in CI or with --unsafe-local. Gauge evals ran.`,
+        ]
+      : [];
+  return { engineWarnings, specs: local };
+};
+
+const ENGINES: ReadonlySet<string> = new Set<EvalEngine>(["copybook", "gauge"]);
+
+const parseEngine = (value: string | undefined): EvalEngine | undefined => {
+  if (value === undefined) {
+    return;
+  }
+  if (!ENGINES.has(value)) {
+    throw new CopybookError(
+      "INVALID_OPTION",
+      `--engine must be copybook or gauge, got "${value}".`
+    );
+  }
+  return value as EvalEngine;
+};
 
 /** Positive integer ≥ 1 for options such as `--trials`. */
 const parsePositiveInt = (flag: string, value: string): number => {
@@ -74,6 +124,21 @@ const parseBudgetUsd = (value: string): number => {
   return n;
 };
 
+/** `runEvals` options that come straight from flags. */
+const runFlags = (options: EvalCommandOptions): Partial<EvalRunOptions> => ({
+  ...(options.agent ? { agents: options.agent } : {}),
+  ...(options.budgetUsd === undefined
+    ? {}
+    : { budgetUsd: parseBudgetUsd(options.budgetUsd) }),
+  ...(options.force ? { force: true } : {}),
+  ...(options.json
+    ? {}
+    : { onResult: (result) => write(formatEvalResult(result)) }),
+  ...(options.trials === undefined
+    ? {}
+    : { trials: parsePositiveInt("--trials", options.trials) }),
+});
+
 export const registerEval = (program: Command) =>
   program
     .command("eval")
@@ -92,15 +157,26 @@ export const registerEval = (program: Command) =>
       "append results to <dir>/<id>.jsonl, and skip prompts already evaluated"
     )
     .option("--force", "re-run prompts that history says are unchanged")
+    .option(
+      "--engine <name>",
+      "only evals for this engine: copybook, or gauge (runs locally in Docker)"
+    )
+    .option("--hosted", "run Gauge evals on hosted Gauge, which judges them")
     .option("--json", "print the report as JSON")
     .option("--unsafe-local", "allow running outside CI")
     .option("-c, --config <path>", "the config file")
     .action(async (options: EvalCommandOptions) => {
-      if (env().CI !== "true" && !options.unsafeLocal) {
+      const engine = parseEngine(options.engine);
+      const trusted = env().CI === "true" || options.unsafeLocal === true;
+      if (engine === "copybook" && !trusted) {
         throw new CopybookError("EVAL_OUTSIDE_CI", UNSAFE_MESSAGE);
       }
       const project = await loadProject(cwd(), options);
-      const specs = await loadEvalSpecs(project.config);
+      const { engineWarnings, specs } = selectSpecs(
+        await loadEvalSpecs(project.config),
+        engine,
+        trusted
+      );
       const { snapshots } = buildSnapshots(project);
       const hashes = new Map(
         snapshots.map((snapshot) => [snapshot.id, snapshot.hash])
@@ -108,33 +184,26 @@ export const registerEval = (program: Command) =>
       const changed = options.changed
         ? new Set(await changedIds(project, snapshots, options.base))
         : undefined;
-      const { targets, warnings } = selectEvalTargets(
-        project.definitions,
-        specs,
-        {
-          hashes,
-          ...(changed ? { changed } : {}),
-          ...(options.only ? { only: new Set(options.only) } : {}),
-        }
-      );
+      const selection = selectEvalTargets(project.definitions, specs, {
+        hashes,
+        ...(changed ? { changed } : {}),
+        ...(options.only ? { only: new Set(options.only) } : {}),
+      });
+      const { targets } = selection;
+      const warnings = [...engineWarnings, ...selection.warnings];
+      const gauge = {
+        ...project.config.gauge,
+        ...(options.hosted ? { hosted: true } : {}),
+      };
 
       const runId = randomBytes(4).toString("hex");
       const historyDir = options.historyDir
         ? path.resolve(options.historyDir)
         : undefined;
       const report = await runEvals(targets, {
-        ...(options.agent ? { agents: options.agent } : {}),
-        ...(options.budgetUsd === undefined
-          ? {}
-          : { budgetUsd: parseBudgetUsd(options.budgetUsd) }),
-        ...(options.force ? { force: true } : {}),
+        ...runFlags(options),
+        gauge,
         ...(historyDir ? { historyDir } : {}),
-        ...(options.json
-          ? {}
-          : { onResult: (result) => write(formatEvalResult(result)) }),
-        ...(options.trials === undefined
-          ? {}
-          : { trials: parsePositiveInt("--trials", options.trials) }),
         root: project.config.root,
         runId,
       });

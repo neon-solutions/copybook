@@ -28,9 +28,9 @@ const snapshotDiff = async (root: string, base: string, file: string) => {
   return result?.stdout ?? "";
 };
 
-const readTests = async (root: string) => {
-  const { test } = await readResults(root);
-  return test?.results ?? [];
+const readLatest = async (root: string) => {
+  const { eval: evaluation, test } = await readResults(root);
+  return { evals: evaluation?.results ?? [], tests: test?.results ?? [] };
 };
 
 export const registerReport = (program: Command) =>
@@ -53,9 +53,9 @@ export const registerReport = (program: Command) =>
       const embeds = new Map(
         snapshots.map((snapshot) => [snapshot.id, snapshot.embeds])
       );
-      const [usage, tests, removed, diffs] = await Promise.all([
+      const [usage, { evals, tests }, removed, diffs] = await Promise.all([
         findUsages(project, embeds),
-        readTests(root),
+        readLatest(root),
         removedSince(project, options.base),
         Promise.all(
           entries.map(async (entry) => [
@@ -74,6 +74,7 @@ export const registerReport = (program: Command) =>
           base: options.base,
           diffs: Object.fromEntries(diffs),
           entries,
+          evals,
           removed,
           tests,
           ...(usage ? { renderedIn: usage.usages } : {}),

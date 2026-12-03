@@ -45,6 +45,9 @@ next-env.d.ts
 # copybook
 .copybook/
 
+# gauge local state: run transcripts and analyses
+.gauge/
+
 # fumadocs
 .source/
 

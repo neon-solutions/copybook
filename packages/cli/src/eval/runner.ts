@@ -3,13 +3,16 @@ import os from "node:os";
 import path from "node:path";
 
 import { renderExample, toText } from "@copybook/core";
-import type { AnyParam, Definition } from "@copybook/core";
+import type { AnyParam, Definition, ParamsShape } from "@copybook/core";
 
 import type { FixtureResult } from "../test/define";
 import { baseEnv } from "../test/exec";
 import { resolveAgent } from "./adapters";
 import type { AgentAdapter } from "./adapters";
-import type { EvalSpec } from "./define";
+import { isGaugeSpec } from "./define";
+import type { CopybookEvalOptions, EvalSpec } from "./define";
+import { runGaugeEvals } from "./gauge/engine";
+import type { GaugeRunSettings, GaugeTarget } from "./gauge/engine";
 import { findCached, readHistory } from "./history";
 import { installShims, readShimCalls } from "./shims";
 import type {
@@ -41,7 +44,13 @@ export interface EvalRunOptions {
   runId: string;
   /** Overrides each spec's trial count. */
   trials?: number;
+  /** Settings for Gauge specs (`engine: "gauge"`). */
+  gauge?: GaugeRunSettings;
 }
+
+/** A Copybook-engine spec's options. Gauge specs never reach these paths. */
+const copybookOptions = (spec: EvalSpec) =>
+  spec.options as CopybookEvalOptions<ParamsShape, unknown>;
 
 const passthroughEnv = (agent: AgentAdapter) => {
   const env: Record<string, string> = {};
@@ -54,7 +63,7 @@ const passthroughEnv = (agent: AgentAdapter) => {
   return env;
 };
 
-const promptValues = (
+export const promptValues = (
   definition: Definition,
   spec: EvalSpec,
   fixtureValue: unknown
@@ -92,24 +101,25 @@ const runTrial = async ({
   trial,
 }: TrialInput): Promise<EvalTrial> => {
   const { definition, spec } = target;
+  const specOptions = copybookOptions(spec);
   const started = performance.now();
   const sandbox = await mkdtemp(path.join(os.tmpdir(), "copybook-eval-"));
   try {
     const cwd = path.join(sandbox, "project");
     await mkdir(cwd, { recursive: true });
-    if (spec.options.sandbox?.template) {
-      await cp(path.resolve(options.root, spec.options.sandbox.template), cwd, {
+    if (specOptions.sandbox?.template) {
+      await cp(path.resolve(options.root, specOptions.sandbox.template), cwd, {
         recursive: true,
       });
     }
     const shimDir = path.join(sandbox, "shims");
-    const log = await installShims(shimDir, spec.options.shims ?? {});
+    const log = await installShims(shimDir, specOptions.shims ?? {});
     const base = baseEnv();
     const env = {
       ...base,
       ...passthroughEnv(agent),
       ...fixture?.env,
-      ...spec.options.env,
+      ...specOptions.env,
       PATH: `${shimDir}${path.delimiter}${base.PATH ?? ""}`,
     };
 
@@ -121,10 +131,10 @@ const runTrial = async ({
       env,
       prompt: toText(rendered),
       rendered,
-      timeoutMs: spec.options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-      ...(spec.options.maxCostUsd === undefined
+      timeoutMs: specOptions.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      ...(specOptions.maxCostUsd === undefined
         ? {}
-        : { maxCostUsd: spec.options.maxCostUsd }),
+        : { maxCostUsd: specOptions.maxCostUsd }),
     });
 
     const transcripts = path.join(
@@ -143,7 +153,7 @@ const runTrial = async ({
     const calls = await readShimCalls(log);
     const context = { agent: run, calls, cwd, env };
     const assertions: AssertionOutcome[] = [];
-    for (const assertion of spec.options.assert) {
+    for (const assertion of specOptions.assert) {
       // Assertions such as `succeeds` change the sandbox, so they run in order.
       // oxlint-disable-next-line no-await-in-loop
       const outcome = await Promise.resolve(assertion.check(context)).catch(
@@ -223,7 +233,7 @@ const getFixture = async (
   options: EvalRunOptions,
   state: RunState
 ) => {
-  const { fixture } = target.spec.options;
+  const { fixture } = copybookOptions(target.spec);
   if (!fixture) {
     return;
   }
@@ -315,11 +325,14 @@ export const runEvals = async (
 
   try {
     for (const target of targets) {
+      if (isGaugeSpec(target.spec)) {
+        continue;
+      }
       const history = options.historyDir
         ? await readHistory(options.historyDir, target.spec.id)
         : [];
-      const agents = target.spec.options.agents
-        .map(resolveAgent)
+      const agents = copybookOptions(target.spec)
+        .agents.map(resolveAgent)
         .filter(
           (agent) => !options.agents || options.agents.includes(agent.name)
         );
@@ -331,9 +344,38 @@ export const runEvals = async (
           options,
           state
         );
-        results.push(result);
-        options.onResult?.(result);
+        results.push({ ...result, engine: "copybook" });
+        options.onResult?.({ ...result, engine: "copybook" });
       }
+    }
+    const gaugeTargets = targets.filter((target) => isGaugeSpec(target.spec));
+    if (gaugeTargets.length > 0) {
+      const spent = { value: state.spent };
+      results.push(
+        ...(await runGaugeEvals(
+          gaugeTargets as unknown as GaugeTarget[],
+          {
+            ...(options.agents ? { agents: options.agents } : {}),
+            ...(options.budgetUsd === undefined
+              ? {}
+              : { budgetUsd: options.budgetUsd }),
+            ...(options.force ? { force: true } : {}),
+            ...(options.gauge ? { gauge: options.gauge } : {}),
+            ...(options.historyDir ? { historyDir: options.historyDir } : {}),
+            ...(options.onResult ? { onResult: options.onResult } : {}),
+            ...(options.trials === undefined ? {} : { trials: options.trials }),
+            promptValues: (target) =>
+              promptValues(
+                target.definition as Definition,
+                target.spec as unknown as EvalSpec,
+                undefined
+              ),
+            root: options.root,
+          },
+          spent
+        ))
+      );
+      state.spent = spent.value;
     }
   } finally {
     await Promise.allSettled(

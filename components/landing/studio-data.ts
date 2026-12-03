@@ -119,8 +119,10 @@ export const checksFor = (
 ): { label: string; check: string }[] => {
   if (definition.kind === "prompt") {
     return [
-      // From examples/acme/verify/create-project.verify.ts.
+      // From examples/acme/verify/create-project.verify.ts and
+      // create-project.gauge.verify.ts.
       { check: "eval: 3 trials per agent, needs 67%", label: "Agents" },
+      { check: "Gauge: criteria judged per run", label: "Gauge" },
       { check: "embedded commands tested", label: "Commands" },
     ];
   }

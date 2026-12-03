@@ -15,7 +15,7 @@ import type { Workspace } from "../workspace";
 
 const INSTRUCTIONS = `Copybook keeps the code snippets, shell commands, and coding-agent prompts that this product shows to users as typed definitions, each with a stable id and a committed snapshot of its rendered output.
 
-Start with status: its next field lists what to do, in order, and which tool does each step. Use find_definitions to find the definition behind text you see in the UI, get_definition to read one, and render to try values. After you edit definitions, call write_snapshots, then check, and commit the snapshots with the code. run_tests runs the syntax and typecheck tiers. The run tier and evals stay in the CLI and CI; ask before prune_snapshots, which deletes files.`;
+Start with status: its next field lists what to do, in order, and which tool does each step. Use find_definitions to find the definition behind text you see in the UI, get_definition to read one, and render to try values. After you edit definitions, call write_snapshots, then check, and commit the snapshots with the code. run_tests runs the syntax and typecheck tiers. The run tier and evals stay in the CLI: Copybook-engine evals run in CI, and Gauge evals (eval --engine gauge) also run locally in Docker, after you ask. Ask before prune_snapshots, which deletes files.`;
 
 const DEFAULT_LIMIT = 50;
 

@@ -49,10 +49,13 @@ export const COMMAND_META = {
   eval: {
     agent: "ci-only",
     effect: "runs-agents",
-    examples: [`CI=true ${BIN_NAME} eval --budget-usd 10`],
+    examples: [
+      `CI=true ${BIN_NAME} eval --budget-usd 10`,
+      `${BIN_NAME} eval --engine gauge --trials 1`,
+    ],
     json: true,
     notes:
-      "Agents run with their permission prompts bypassed, in a directory that isn't isolated. It refuses to run unless CI=true or --unsafe-local is set.",
+      "Copybook-engine evals run agents with their permission prompts bypassed, in a directory that isn't isolated, so they refuse to run unless CI=true or --unsafe-local is set. Gauge evals (--engine gauge) run agents in Docker and judge them with a tool-less agent, so they also run locally; ask first, since they use credits or a subscription.",
   },
   init: {
     agent: "ask",
