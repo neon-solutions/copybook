@@ -19,7 +19,8 @@ export const formatEvalResult = (result: EvalResult) => {
   }
   for (const trial of result.trials) {
     const failed = trial.assertions.filter((assertion) => !assertion.passed);
-    if (trial.passed) {
+    // A passing trial can still carry an error, such as a verdict Gauge rejected.
+    if (trial.passed && !trial.error) {
       continue;
     }
     const run = trial.gaugeRunId

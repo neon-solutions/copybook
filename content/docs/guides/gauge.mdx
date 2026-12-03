@@ -20,8 +20,8 @@ Paste this into your coding agent. It installs Gauge, writes an eval for each pr
 - Docker, running. Gauge starts each agent in its own container.
 - Node 22.13 or later.
 - The Gauge CLI: `npm i -g @withgauge/cli`, then `gauge local runtime pull` for the runtime image.
-- A login for the agents you evaluate: a Claude Code login, `ANTHROPIC_API_KEY`, or `CLAUDE_CODE_OAUTH_TOKEN` for Claude Code, and a Codex login or `OPENAI_API_KEY` for Codex.
-- A judge, installed and signed in on this machine. It's Claude Code unless you set `gauge.judge`. With only Codex, set `gauge: { judge: "codex" }` in `copybook.config.ts` and use `agents: ["codex"]`.
+- A login for the agents you evaluate: a Claude Code login, `ANTHROPIC_API_KEY`, or `CLAUDE_CODE_OAUTH_TOKEN` for Claude Code, and a Codex login or `OPENAI_API_KEY` for Codex. When `CLAUDE_CONFIG_DIR` is set, Gauge looks for the Claude Code login there.
+- A judge, installed and signed in on this machine. It's Claude Code unless you set `gauge.judge`. With only Codex, set `gauge: { judge: "codex" }` in `copybook.config.ts` and use `agents: ["codex"]`. The judge runs with your shell's `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `CLAUDE_CONFIG_DIR`, and `CLAUDE_CODE_OAUTH_TOKEN`, so it signs in the way `claude -p` does in that shell.
 
 Copybook runs `gauge init --local` in the project root the first time, if there's no Gauge workspace yet. Add `.gauge/` to `.gitignore`: it's Gauge's private local state, with every run's transcript.
 
@@ -129,7 +129,7 @@ gauge eval list --journey onboarding # hosted: one journey's evals
 - **Transcripts.** They're saved to `.copybook/results/evals/<id>/gauge-<agent>-<n>.log`. Each trial records its Gauge run id, so `gauge run get <id> --local` shows the same run.
 - **Studio.** Results get a Gauge badge, with each criterion's verdict and reasoning under the run.
 - **Pull requests.** `copybook report` adds an "Agent evals" table to the PR comment when there are eval results.
-- **Gauge.** `gauge watch --local` shows running and past sessions live. The verdicts are saved into Gauge too, so `gauge run insight <id> --local` and Gauge's own comparisons show them.
+- **Gauge.** `gauge watch --local` shows running and past sessions live. The verdicts are saved into Gauge too, so `gauge run insight <id> --local` and Gauge's own comparisons show them. The judge cites the events and changed files behind each pass or fail, and Gauge checks that the run recorded them. A pass or fail that cites nothing from the run counts as unassessable, which fails the criterion.
 
 ## Privacy
 
@@ -145,8 +145,12 @@ Copybook checks these before it starts any run. When one fails, the Gauge evals 
 | Docker isn't running | Start Docker Desktop, or the Docker daemon. |
 | The Gauge runtime isn't pulled | `gauge local runtime pull` |
 | The judge isn't installed | Install Claude Code, or set `gauge.judge` to `codex`. |
+| An agent has no login, such as "No Claude Code login found" | Sign in to Claude Code or Codex, or set its API key. Copybook asks Gauge with a dry run, skips only that agent, and runs the others. |
 
-Problems that show up once runs start fail the eval, and the exit code is 1. A missing agent login is the common one: the session ends early, and its trial reports Gauge's message, such as "No Claude Code login found". Sign in to Claude Code or Codex, or set its API key, then rerun.
+Problems that show up once runs start fail the eval, and the exit code is 1. The `next` steps then point at the setup, not the prompt:
+
+- **The judge can't sign in.** The trial says "The judge couldn't grade this run" with the judge's own error, such as `401 Invalid API key`. If `claude -p "say ok"` works in a plain terminal but not in this shell, look for `ANTHROPIC_BASE_URL` pointing at a proxy, or `CLAUDE_CONFIG_DIR` pointing at a profile with no login, and unset them for the run: `env -u ANTHROPIC_BASE_URL -u CLAUDE_CONFIG_DIR copybook eval --engine gauge`.
+- **Gauge rejects a verdict.** The trial says "Gauge didn't accept the verdict" with Gauge's reason. The run fails even when every criterion passed, because Gauge's own views wouldn't show the verdict.
 
 ## In CI
 
