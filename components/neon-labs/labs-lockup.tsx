@@ -17,10 +17,13 @@ import { cn } from "@/lib/utils";
 export const NeonLabsLockup = ({
   className,
   current,
+  fullWidthMenu = false,
   homeHref = "/",
 }: {
   className?: string;
   current: LabsProjectId;
+  /** Opens the menu as a panel across the header the lockup sits in. */
+  fullWidthMenu?: boolean;
   /** The current project's home page. */
   homeHref?: string;
 }) => {
@@ -53,6 +56,7 @@ export const NeonLabsLockup = ({
         <LabsMenu
           anchor={lockup}
           current={current}
+          fullWidth={fullWidthMenu}
           homeHref={homeHref}
           hoverProps={menu.hoverProps}
           onOpenChange={menu.handleOpenChange}
