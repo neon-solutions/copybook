@@ -14,6 +14,7 @@ export default defineConfig({
   tsconfig: "tsconfig.json",
   stubs: ["server-only"],
   verify: ["verify/**/*.verify.ts"],
+  gauge: { judge: "claude-code" },
   usage: { include: ["src/**/*.tsx"] },
   snapshots: { dir: "copybook/snapshots" },
   placements: {
@@ -27,6 +28,7 @@ export default defineConfig({
 | `content` | Globs of files that export definitions, relative to the config file. Required unless you set `markdown`. |
 | `markdown` | Directories of Markdown files, each one a prompt. See [Markdown sources](#markdown-sources). |
 | `verify` | Globs of files that export `defineTest`, `defineFixture`, and `defineEval` specs. Your product never imports these. |
+| `gauge` | Options for [Gauge](/docs/guides/gauge) evals: `hosted` runs them on hosted Gauge, `judge` is `claude-code` (the default) or `codex`, `runtimeImage` sets a custom runtime image, and `telemetry: true` keeps Gauge's telemetry on. It's off by default. |
 | `exclude` | Globs to leave out. `node_modules`, `dist`, and `.next` are always excluded. |
 | `tsconfig` | Used to resolve path aliases such as `@/`. Defaults to `tsconfig.json`. |
 | `stubs` | Modules to replace with empty ones while loading content, such as `server-only`. CSS imports are always stubbed. |

@@ -89,9 +89,15 @@ export type {
   Assertion,
   AssertContext,
   AssertResult,
+  CopybookEvalOptions,
+  EvalEngine,
   EvalOptions,
   EvalSpec,
+  GaugeAgent,
+  GaugeCriterion,
+  GaugeEvalOptions,
 } from "./eval/define";
+export type { GaugeSettings } from "./eval/gauge/cli";
 export { runEvals } from "./eval/runner";
 export type { Shim, ShimCall } from "./eval/shims";
 export type {

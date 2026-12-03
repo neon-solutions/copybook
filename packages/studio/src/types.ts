@@ -75,16 +75,26 @@ export interface TestResult {
   variant?: string;
 }
 
+export interface EvalTrial {
+  assertions: { message?: string; name: string; passed: boolean }[];
+  error?: string;
+  /** The Gauge run behind the trial, for `gauge run get <id> --local`. */
+  gaugeRunId?: string;
+  passed: boolean;
+  trial: number;
+}
+
 export interface EvalResult {
   agent: string;
   agentVersion: string;
   costUsd: number;
+  engine?: "copybook" | "gauge";
   id: string;
   passRate: number;
   reason?: string;
   status: "cached" | "fail" | "pass" | "skip";
   threshold: number;
-  trials: { passed: boolean; trial: number }[];
+  trials: EvalTrial[];
 }
 
 export interface Results {

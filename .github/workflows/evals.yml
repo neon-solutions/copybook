@@ -64,7 +64,7 @@ jobs:
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             args="$args --changed --base origin/${{ github.base_ref }}"
           fi
-          pnpm exec copybook eval $args
+          pnpm exec copybook eval --engine copybook $args
       - name: Upload transcripts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -77,5 +77,84 @@ jobs:
         run: |
           git add evals
           if git diff --cached --quiet; then exit 0; fi
-          git -c user.name="github-actions[bot]" -c user.email="github-actions[bot]@users.noreply.github.com" commit -m "chore(evals) record results for ${GITHUB_SHA::7}"
-          git push origin HEAD:copybook-results
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(evals) record results for ${GITHUB_SHA::7}"
+          # The Gauge job writes the same branch, so retry after rebasing.
+          for attempt in 1 2 3 4 5; do
+            git push origin HEAD:copybook-results && exit 0
+            git pull --rebase origin copybook-results
+          done
+          exit 1
+
+  gauge:
+    name: Gauge evals
+    # Gauge runs each agent in a Docker container, which GitHub's runners
+    # have. Manual runs always go, nightly runs wait for the RUN_GAUGE_EVALS
+    # repository variable, and pull requests need the run-evals label.
+    if: >-
+      github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && vars.RUN_GAUGE_EVALS == 'true') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-evals'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CI: "true"
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      GAUGE_TELEMETRY_DISABLED: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Install pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          run_install: false
+      - name: Install Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build packages
+        run: pnpm build:packages
+      - name: Install Gauge and Claude Code
+        run: npm install --global @withgauge/cli @anthropic-ai/claude-code
+      - name: Pull the Gauge runtime
+        run: gauge local runtime pull
+      - name: Check out eval history
+        run: |
+          if git ls-remote --exit-code --heads origin copybook-results >/dev/null; then
+            git worktree add copybook-results origin/copybook-results
+          else
+            git worktree add --orphan -b copybook-results copybook-results
+          fi
+      - name: Run Gauge evals
+        working-directory: examples/acme
+        run: |
+          args="--history-dir ../../copybook-results/evals-gauge --budget-usd 10"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            args="$args --changed --base origin/${{ github.base_ref }}"
+          fi
+          pnpm exec copybook eval --engine gauge $args
+      - name: Upload transcripts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gauge-eval-results
+          path: examples/acme/.copybook/results
+      - name: Save eval history
+        if: always() && github.event_name != 'pull_request'
+        working-directory: copybook-results
+        run: |
+          git add evals-gauge
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(evals) record Gauge results for ${GITHUB_SHA::7}"
+          # The Copybook-engine job writes the same branch, so retry after rebasing.
+          for attempt in 1 2 3 4 5; do
+            git push origin HEAD:copybook-results && exit 0
+            git pull --rebase origin copybook-results
+          done
+          exit 1

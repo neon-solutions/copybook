@@ -159,7 +159,7 @@ export const nextActions = (
         ids: failingEvals,
         safe: true,
         title:
-          "Read the failing evals' transcripts in .copybook/results/evals, then improve the prompts. Evals run in CI.",
+          "Read the failing evals' transcripts in .copybook/results/evals, then improve the prompts. Ask before rerunning evals: they run agents that use credits.",
       });
     }
   }

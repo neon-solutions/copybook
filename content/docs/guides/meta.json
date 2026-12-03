@@ -8,6 +8,7 @@
     "studio",
     "testing",
     "evals",
+    "gauge",
     "ci"
   ]
 }

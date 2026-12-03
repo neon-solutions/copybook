@@ -39,6 +39,14 @@ CI=true npx copybook eval --history-dir eval-history --budget-usd 10
 
 Run the `run` tier and evals on a schedule, with the credentials your fixtures need. Keep eval history in git (the repository's `evals.yml` uses an orphan `copybook-results` branch), so unchanged prompts aren't re-evaluated and pass rates have a history. See [Evals](/docs/guides/evals).
 
+[Gauge](/docs/guides/gauge) evals run in CI too, since GitHub's runners have Docker. The `gauge` job in `evals.yml` is optional: it runs when the `RUN_GAUGE_EVALS` variable is `true`, on demand, and on pull requests with the `run-evals` label.
+
+```bash
+npm i -g @withgauge/cli @anthropic-ai/claude-code
+gauge local runtime pull
+npx copybook eval --engine gauge --history-dir eval-history-gauge --budget-usd 10
+```
+
 ## Ownership
 
 Snapshots are plain files, so CODEOWNERS works on them:

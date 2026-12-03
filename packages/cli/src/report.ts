@@ -1,4 +1,5 @@
 import type { RemovedDefinition } from "./changes";
+import type { EvalResult } from "./eval/types";
 import type { ManifestEntry } from "./manifest";
 import type { TestResult } from "./test/types";
 
@@ -7,6 +8,8 @@ export interface ReportInput {
   /** Snapshot diff per changed id, from git. */
   diffs: Record<string, string>;
   entries: readonly ManifestEntry[];
+  /** The latest eval results, from `copybook eval`. */
+  evals?: readonly EvalResult[];
   /** Definitions removed since `base` without an alias. */
   removed?: readonly RemovedDefinition[];
   /** Files that render each id, when usage scanning is configured. */
@@ -60,11 +63,75 @@ const removedSection = (base: string, removed: readonly RemovedDefinition[]) =>
         "If one was renamed, add its old id to the new definition's `aliases`.",
       ];
 
+const EVAL_ICONS: Record<EvalResult["status"], string> = {
+  cached: "➖ unchanged",
+  fail: "❌ failed",
+  pass: "✅ passed",
+  skip: "⏭️ skipped",
+};
+
+const percent = (rate: number) => `${Math.round(rate * 100)}%`;
+
+const engineName = (result: EvalResult) =>
+  result.engine === "gauge" ? "Gauge" : "Copybook";
+
+const agentName = (result: EvalResult) => result.agent.replace(/^gauge:/u, "");
+
+/** Each failed trial's failing checks, with the judge's reasoning. */
+const evalFailures = (result: EvalResult) =>
+  result.trials
+    .filter((trial) => !trial.passed)
+    .flatMap((trial) => {
+      const failed = trial.assertions.filter((assertion) => !assertion.passed);
+      const prefix = `- \`${result.id}\` · ${agentName(result)} · trial ${trial.trial}`;
+      if (failed.length === 0) {
+        return [`${prefix}: ${escapeCell(trial.error ?? "failed")}`];
+      }
+      return failed.map(
+        (assertion) =>
+          `${prefix}: **${escapeCell(assertion.name)}**${assertion.message ? ` ${escapeCell(assertion.message)}` : ""}`
+      );
+    });
+
+/** Agent eval results for the changed prompts: a table, then what failed. */
+const evalSection = (
+  entries: readonly ManifestEntry[],
+  evals: readonly EvalResult[]
+) => {
+  const hashes = new Map(entries.map((entry) => [entry.id, entry.hash]));
+  const results = evals.filter((result) => hashes.has(result.id));
+  // A result recorded before the prompt last changed says nothing about
+  // this version, so it's labeled rather than passed off as current.
+  const stale = (result: EvalResult) => {
+    const hash = hashes.get(result.id);
+    return Boolean(result.contentHash && hash && result.contentHash !== hash);
+  };
+  if (results.length === 0) {
+    return [];
+  }
+  const failures = results
+    .filter((result) => !stale(result))
+    .flatMap(evalFailures);
+  return [
+    "",
+    "### Agent evals",
+    "",
+    "| Prompt | Agent | Engine | Pass rate | Result |",
+    "| --- | --- | --- | --- | --- |",
+    ...results.map(
+      (result) =>
+        `| \`${result.id}\` | ${agentName(result)} | ${engineName(result)} | ${result.trials.length > 0 ? `${percent(result.passRate)} of ${result.trials.length}, needs ${percent(result.threshold)}` : "—"} | ${EVAL_ICONS[result.status]}${result.reason ? ` (${escapeCell(result.reason)})` : ""}${stale(result) ? " · from an earlier version of this prompt" : ""} |`
+    ),
+    ...(failures.length > 0 ? ["", "**What failed**", "", ...failures] : []),
+  ];
+};
+
 /** A Markdown summary of the definitions a pull request changes. */
 export const buildReport = ({
   base,
   diffs,
   entries,
+  evals = [],
   removed = [],
   renderedIn = {},
   tests = [],
@@ -93,6 +160,7 @@ export const buildReport = ({
       `| \`${entry.id}\` | ${entry.kind} | ${escapeCell(entry.placements.join(", ") || "—")} | ${escapeCell(files.join(", ") || "—")} | ${testSummary(tests.filter((result) => result.id === entry.id))} |`
     );
   }
+  lines.push(...evalSection(entries, evals));
 
   for (const entry of entries) {
     const diff = diffs[entry.id]?.trim();

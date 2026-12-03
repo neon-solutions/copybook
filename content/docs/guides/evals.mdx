@@ -42,6 +42,15 @@ export const createProjectEval = defineEval(setUpWithAgent, {
 CI=true npx copybook eval --budget-usd 10
 ```
 
+## Engines
+
+Copybook has two engines for evals.
+
+- **Copybook** is the default. It runs agents in a temp directory with shims, then checks assertions. It runs in CI.
+- **[Gauge](/docs/guides/gauge)** runs agents in Docker containers and judges each run against natural-language criteria. Set `engine: "gauge"` on the eval. It runs locally too.
+
+Both write the same results, history, and reports, and `--engine` picks which evals run.
+
 ## How a trial runs
 
 1. The `sandbox.template` directory is copied into a fresh temp directory.
@@ -89,6 +98,8 @@ Transcripts are written to `.copybook/results/evals/<id>/`.
   pass `--unsafe-local`. Use short-lived, scoped credentials in fixtures, never
   personal ones.
 </Callout>
+
+[Gauge](/docs/guides/gauge) evals are the exception: each agent runs in a Docker container, so `eval --engine gauge` runs locally too.
 
 ## In CI
 

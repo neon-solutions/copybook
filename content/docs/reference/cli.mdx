@@ -65,7 +65,7 @@ Parses, typechecks, and runs commands and snippets. See [Testing](/docs/guides/t
 
 ## `eval`
 
-Gives prompts to coding agents and checks what they did. It refuses to run outside CI unless you pass `--unsafe-local`. See [Evals](/docs/guides/evals).
+Gives prompts to coding agents and checks what they did. With Copybook's engine, it refuses to run outside CI unless you pass `--unsafe-local`. `--engine gauge` runs only [Gauge](/docs/guides/gauge) evals, which run anywhere Docker does, and `--hosted` runs them on hosted Gauge. Outside CI with no `--engine`, Gauge evals run and Copybook-engine evals are skipped with a warning; if there are no Gauge evals, it refuses as before. `--unsafe-local` runs both. See [Evals](/docs/guides/evals).
 
 <CliOptions command="eval" />
 
@@ -121,7 +121,7 @@ When a command fails, `--json` prints an error envelope instead, and the message
 | --- | --- |
 | `0` | Everything is fine. |
 | `1` | The command ran and found problems: errors from `check`, stale snapshots, or failing tests and evals. |
-| `2` | The command couldn't run: a usage error, no config, content that fails to load, an unknown id or bad values, or `eval` outside CI. |
+| `2` | The command couldn't run: a usage error, no config, content that fails to load, an unknown id or bad values, or a Copybook-engine `eval` outside CI. |
 
 Colors are off when stdout isn't a terminal, with `--json`, and with `NO_COLOR`. `FORCE_COLOR` turns them on.
 

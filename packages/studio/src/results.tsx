@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { fetchResults } from "./api";
-import type { Results } from "./types";
+import type { EvalTrial, Results } from "./types";
 
 const STATUS_CLASSES = {
   cached: "text-muted-foreground",
@@ -29,6 +29,48 @@ const useResults = (loadedAt: string) => {
 };
 
 const percent = (rate: number) => `${Math.round(rate * 100)}%`;
+
+/** Each trial's checks: for Gauge, every criterion with the judge's reasoning. */
+const Trials = ({ trials }: { trials: readonly EvalTrial[] }) => (
+  <ul className="flex flex-col gap-2 pt-1">
+    {trials.map((trial) => (
+      <li className="flex flex-col gap-1 text-xs" key={trial.trial}>
+        <span className="text-muted-foreground">
+          <span className={STATUS_CLASSES[trial.passed ? "pass" : "fail"]}>
+            trial {trial.trial}
+          </span>
+          {trial.gaugeRunId ? (
+            <>
+              {" "}
+              · gauge run <code>{trial.gaugeRunId}</code>
+            </>
+          ) : null}
+          {trial.error ? ` · ${trial.error}` : ""}
+        </span>
+        {trial.assertions.length > 0 ? (
+          <ul className="flex flex-col gap-0.5 pl-3">
+            {trial.assertions.map((assertion) => (
+              <li key={assertion.name}>
+                <span
+                  className={STATUS_CLASSES[assertion.passed ? "pass" : "fail"]}
+                >
+                  {assertion.passed ? "✓" : "✗"}
+                </span>{" "}
+                {assertion.name}
+                {assertion.message ? (
+                  <span className="text-muted-foreground">
+                    {" "}
+                    · {assertion.message}
+                  </span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </li>
+    ))}
+  </ul>
+);
 
 export const TestResults = ({
   id,
@@ -88,7 +130,10 @@ export const TestResults = ({
                 <span className={STATUS_CLASSES[result.status]}>
                   {result.status}
                 </span>{" "}
-                {result.agent}{" "}
+                {result.agent.replace(/^gauge:/u, "")}{" "}
+                {result.engine === "gauge" ? (
+                  <span className="border px-1 text-xs">Gauge</span>
+                ) : null}{" "}
                 <span className="text-muted-foreground">
                   {result.agentVersion} · {percent(result.passRate)} of{" "}
                   {result.trials.length || "-"} trials (needs{" "}
@@ -100,6 +145,9 @@ export const TestResults = ({
                 <span className="text-muted-foreground text-xs">
                   {result.reason}
                 </span>
+              ) : null}
+              {result.trials.length > 0 ? (
+                <Trials trials={result.trials} />
               ) : null}
             </li>
           ))}

@@ -143,10 +143,12 @@ export const assertThat = (
   check: Assertion["check"]
 ): Assertion => ({ check, name });
 
-export interface EvalOptions<S extends ParamsShape, V> {
+export interface CopybookEvalOptions<S extends ParamsShape, V> {
   /** Agents by name (`claude-code`, `codex`, `literal`) or adapters. */
   agents: readonly (AgentAdapter | string)[];
   assert: readonly Assertion[];
+  /** Copybook's own runner, the default. */
+  engine?: "copybook";
   /** Extra environment variables for the agent and assertions. */
   env?: Record<string, string>;
   fixture?: Fixture<V>;
@@ -166,6 +168,74 @@ export interface EvalOptions<S extends ParamsShape, V> {
   trials?: number;
 }
 
+/** The coding agents Gauge runs locally. */
+export type GaugeAgent = "claude-code" | "codex" | "opencode" | "pi";
+
+/** One success criterion, judged from the run's transcript and diff. */
+export interface GaugeCriterion {
+  name: string;
+  /**
+   * What to verify, with any reference facts the judge needs. It doesn't
+   * see the prompt's source or your repo, only the run.
+   */
+  rubric: string;
+}
+
+/**
+ * Hosted Gauge's agent journeys: the goal an agent has with the product.
+ * A workspace can add its own, so any name works.
+ */
+export const GAUGE_JOURNEYS = [
+  "onboarding",
+  "implementation",
+  "product-workflows",
+  "activation-cross-sell",
+  "maintenance",
+] as const;
+
+export type GaugeJourney = (typeof GAUGE_JOURNEYS)[number];
+
+export interface GaugeEvalOptions<S extends ParamsShape> {
+  agents: readonly GaugeAgent[];
+  criteria: readonly GaugeCriterion[];
+  /** Runs the prompt through Gauge, in Docker, instead of Copybook's runner. */
+  engine: "gauge";
+  /** Names of inputs in the project's `gauge.json`, such as a skill or docs. */
+  inputs?: readonly string[];
+  /**
+   * Where hosted Gauge files the eval: install and sign-up is `onboarding`,
+   * a feature built with the product is `implementation`, one workflow in
+   * the product is `product-workflows`, an upgrade or a second product is
+   * `activation-cross-sell`, and fixing or migrating is `maintenance`.
+   * A workspace's custom journey works too. Local Gauge has no journeys;
+   * the tags organize it there. See `GAUGE_JOURNEYS`.
+   */
+  journey?: string;
+  /** Model pins for every agent. Each agent's default when omitted. */
+  models?: readonly string[];
+  /** The eval set's name in Gauge. Defaults to the prompt id, then its title. */
+  name?: string;
+  params?: () => Partial<InputValues<S>>;
+  /** The share of trials that must pass. Defaults to 1. */
+  passRate?: number;
+  /** A public repo Gauge clones as the agent's starting directory. Empty otherwise. */
+  repo?: { ref?: string; url: string };
+  /**
+   * Tags on the eval set, after the ones Copybook adds: `copybook`, the
+   * area from the id's first segment, and each placement.
+   */
+  tags?: readonly string[];
+  timeoutMs?: number;
+  /** How many sessions Gauge runs per agent. Defaults to 1. */
+  trials?: number;
+}
+
+export type EvalOptions<S extends ParamsShape, V> =
+  | CopybookEvalOptions<S, V>
+  | GaugeEvalOptions<S>;
+
+export type EvalEngine = "copybook" | "gauge";
+
 export interface EvalSpec {
   readonly [EVAL]: true;
   readonly id: string;
@@ -177,12 +247,28 @@ export const defineEval = <S extends ParamsShape, V = undefined>(
   /** The prompt, or its id, such as a Markdown prompt's `site.prompts.setup`. */
   prompt: PromptDefinition<S> | string,
   options: NoInfer<EvalOptions<S, V>> & { fixture?: Fixture<V> }
-): EvalSpec =>
-  Object.freeze({
+): EvalSpec => {
+  const id = typeof prompt === "string" ? prompt : prompt.id;
+  const { engine } = options as { engine?: unknown };
+  if (engine !== undefined && engine !== "copybook" && engine !== "gauge") {
+    throw new Error(
+      `The eval for "${id}" has engine ${JSON.stringify(engine)}. Use "copybook" or "gauge".`
+    );
+  }
+  return Object.freeze({
     [EVAL]: true as const,
-    id: typeof prompt === "string" ? prompt : prompt.id,
+    id,
     options: options as EvalOptions<ParamsShape, unknown>,
   });
+};
 
 export const isEvalSpec = (value: unknown): value is EvalSpec =>
   typeof value === "object" && value !== null && EVAL in value;
+
+export const engineOf = (spec: EvalSpec): EvalEngine =>
+  spec.options.engine ?? "copybook";
+
+export const isGaugeSpec = (
+  spec: EvalSpec
+): spec is EvalSpec & { readonly options: GaugeEvalOptions<ParamsShape> } =>
+  spec.options.engine === "gauge";

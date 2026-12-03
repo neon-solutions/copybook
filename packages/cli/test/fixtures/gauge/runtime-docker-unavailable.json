@@ -1,0 +1,22 @@
+{
+  "reference": "ghcr.io/gauge-sh/gauge-runtime@sha256:4056830a1efcb0116fb70e25a18576e26ad7222a87683d6f03387eb88f596c32",
+  "expectedContract": "1",
+  "supportedPlatforms": ["linux/amd64", "linux/arm64"],
+  "ready": false,
+  "problem": {
+    "code": "docker_unavailable",
+    "message": "Local runs need a running Docker daemon.",
+    "hint": "Start Docker Desktop (using Linux containers) or the Docker daemon, then retry."
+  },
+  "gateway": {
+    "reference": "ghcr.io/gauge-sh/gauge-gateway@sha256:ab5489cfe65feb717a79d7be6bd76be8bf915f3e44a5e832cee313772e590e1c",
+    "expectedContract": "gateway-1",
+    "supportedPlatforms": ["linux/amd64", "linux/arm64"],
+    "ready": false,
+    "problem": {
+      "code": "docker_unavailable",
+      "message": "Local runs need a running Docker daemon.",
+      "hint": "Start Docker Desktop (using Linux containers) or the Docker daemon, then retry."
+    }
+  }
+}
