@@ -137,8 +137,11 @@ const journeySlug = (value: string) =>
  */
 const sameJourney = (saved: SavedEvalSet["journey"], journey: string) => {
   const names = typeof saved === "string" ? [saved] : [saved?.id, saved?.name];
+  const slug = journeySlug(journey);
   return names.some(
-    (name) => name !== undefined && journeySlug(name) === journeySlug(journey)
+    (name) =>
+      typeof name === "string" &&
+      (name === journey || (slug !== "" && journeySlug(name) === slug))
   );
 };
 

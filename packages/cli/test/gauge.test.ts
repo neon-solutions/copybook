@@ -850,6 +850,7 @@ describe(editFlags, () => {
     const journey = (value: SavedEvalSet["journey"]) =>
       editFlags(spec, { ...saved, journey: value }, files, true);
     expect(journey({ id: "j_1", name: "Onboarding" })).toStrictEqual([]);
+    expect(journey("Onboarding")).toStrictEqual([]);
     expect(
       journey({ id: "onboarding", name: "Getting started" })
     ).toStrictEqual([]);
@@ -865,6 +866,17 @@ describe(editFlags, () => {
       "--journey",
       "onboarding",
     ]);
+  });
+
+  it("never matches two journeys whose names have no letters or digits to compare", () => {
+    expect(
+      editFlags(
+        setSpec({ journey: "導入", trials: 1 }),
+        { ...saved, journey: { id: "j_4", name: "オンボーディング" } },
+        files,
+        true
+      )
+    ).toStrictEqual(["--journey", "導入"]);
   });
 
   it("sends only what changed", () => {
