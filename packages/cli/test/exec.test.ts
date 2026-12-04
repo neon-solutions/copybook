@@ -73,6 +73,22 @@ describe(exec, () => {
     await expect(waitUntilStopped(backgroundPid)).resolves.toBeTruthy();
   });
 
+  it("keeps the end of long output with keepTail, where errors land", async () => {
+    const script = "printf 'banner %.0s' $(seq 1 200); echo; echo 'ERROR: 401'";
+    const head = await exec("bash", ["-c", script], {
+      cwd: os.tmpdir(),
+      maxOutput: 100,
+    });
+    const tail = await exec("bash", ["-c", script], {
+      cwd: os.tmpdir(),
+      keepTail: true,
+      maxOutput: 100,
+    });
+
+    expect(head.stdout).not.toContain("ERROR: 401");
+    expect(tail.stdout).toMatch(/^\(truncated\) …\n.*ERROR: 401\n$/su);
+  });
+
   it("killLiveChildren terminates a tracked detached child group", async () => {
     if (process.platform === "win32") {
       return;

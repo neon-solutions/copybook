@@ -435,9 +435,9 @@ const CODEX_ERROR = /^ERROR:\s*/u;
 const AUTH_FAILURE = /\b(?:401|403)\b|unauthori[sz]ed/iu;
 /**
  * Codex echoes the whole prompt before it answers, so its output can be
- * longer than the usual cap. Keep enough that the errors at the end survive.
+ * longer than the usual cap. Its errors come last, so the end is kept.
  */
-const CODEX_MAX_OUTPUT = 4 * 1024 * 1024;
+const CODEX_MAX_OUTPUT = 1024 * 1024;
 
 /**
  * Why the Codex judge failed. Codex prints a banner and echoes the prompt
@@ -546,6 +546,7 @@ export const codexJudge = (model?: string): Judge => ({
         cwd,
         env: pick(CODEX_ENV),
         input: prompt,
+        keepTail: true,
         maxOutput: CODEX_MAX_OUTPUT,
         timeoutMs,
       }

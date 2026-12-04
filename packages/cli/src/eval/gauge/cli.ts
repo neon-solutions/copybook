@@ -181,7 +181,11 @@ export const hostedProblem = async (
   cli: GaugeCli
 ): Promise<string | undefined> => {
   const result = await cli.run(["auth", "status", "-o", "json"]);
-  if (result.code === 0 && !result.timedOut) {
+  if (result.timedOut) {
+    // That says nothing about the account, so don't claim one is missing.
+    return "Couldn't check your Gauge login: `gauge auth status` timed out. Check your connection, then retry.";
+  }
+  if (result.code === 0) {
     return;
   }
   // Gauge prints its JSON error on stderr.

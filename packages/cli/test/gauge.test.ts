@@ -17,7 +17,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { selectSpecs } from "../src/commands/eval";
 import { defineEval } from "../src/eval/define";
 import type { EvalSpec, GaugeEvalOptions } from "../src/eval/define";
-import { parseJsonOutput } from "../src/eval/gauge/cli";
+import { hostedProblem, parseJsonOutput } from "../src/eval/gauge/cli";
+import type { GaugeCli } from "../src/eval/gauge/cli";
 import {
   editFlags,
   evalSetName,
@@ -1071,6 +1072,39 @@ describe(toVerdict, () => {
   it("rejects answers without criteria", () => {
     expect(() => toVerdict({ assessability: "ASSESSED" }, frozen)).toThrow(
       "the judge's answer has no criteria list"
+    );
+  });
+});
+
+/** A Gauge CLI whose every command returns `result`. */
+const stubCli = (result: {
+  code: number | null;
+  stderr?: string;
+  stdout?: string;
+  timedOut?: boolean;
+}): GaugeCli => ({
+  json: () => Promise.reject(new Error("not used")),
+  run: () =>
+    Promise.resolve({
+      durationMs: 0,
+      output: `${result.stdout ?? ""}${result.stderr ?? ""}`,
+      stderr: result.stderr ?? "",
+      stdout: result.stdout ?? "",
+      timedOut: false,
+      ...result,
+    }),
+});
+
+describe(hostedProblem, () => {
+  it("is fine when Gauge says you're signed in", async () => {
+    await expect(hostedProblem(stubCli({ code: 0 }))).resolves.toBeUndefined();
+  });
+
+  it("doesn't call a timed-out check a missing account", async () => {
+    await expect(
+      hostedProblem(stubCli({ code: null, timedOut: true }))
+    ).resolves.toBe(
+      "Couldn't check your Gauge login: `gauge auth status` timed out. Check your connection, then retry."
     );
   });
 });
