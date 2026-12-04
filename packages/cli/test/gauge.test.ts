@@ -27,6 +27,7 @@ import {
 } from "../src/eval/gauge/eval-sets";
 import {
   claudeFailure,
+  codexFailure,
   evidenceRefs,
   toVerdict,
 } from "../src/eval/gauge/judge";
@@ -81,14 +82,24 @@ interface FakeGauge {
  * with Gauge's documented output, and records each call.
  */
 const fakeGauge = async ({
+  askQuestion = false,
   failSessions = false,
   hostedError = null,
+  hostedLogin = true,
+  launchFails = false,
   missingLogins = [],
   rejectAnalysis = false,
   runtime = "runtime-ready.json",
 }: {
+  /** Each session stops because the agent asked a question, and the launch exits 1. */
+  askQuestion?: boolean;
+  /** Each session fails, and the launch exits 1, as Gauge does. */
   failSessions?: boolean;
   hostedError?: string | null;
+  /** Whether `gauge auth status` says you're signed in to Gauge. */
+  hostedLogin?: boolean;
+  /** The launch prints only an error, with no batch. */
+  launchFails?: boolean;
   /** Gauge agent names, such as CLAUDE_CODE, whose dry run reports no login. */
   missingLogins?: string[];
   /** Reject every analysis, as if Gauge's contract had changed. */
@@ -106,8 +117,11 @@ const fakeGauge = async ({
 const fs = require("node:fs");
 const path = require("node:path");
 const state = ${JSON.stringify(state)};
+const askQuestion = ${JSON.stringify(askQuestion)};
 const failSessions = ${JSON.stringify(failSessions)};
 const hostedError = ${JSON.stringify(hostedError)};
+const hostedLogin = ${JSON.stringify(hostedLogin)};
+const launchFails = ${JSON.stringify(launchFails)};
 const missingLogins = ${JSON.stringify(missingLogins)};
 const rejectAnalysis = ${JSON.stringify(rejectAnalysis)};
 const args = process.argv.slice(2);
@@ -126,6 +140,12 @@ if (has("init")) {
   process.exit(0);
 }
 if (has("cleanup")) process.exit(0);
+if (has("auth", "status")) {
+  if (hostedLogin) { out({ user: { email: "dev@example.com" } }); process.exit(0); }
+  // Like Gauge, the JSON error goes to stderr.
+  process.stderr.write(JSON.stringify({ error: { code: "unauthorized", message: "Not logged in. Run \`gauge auth login\` or set GAUGE_API_TOKEN." } }, null, 2));
+  process.exit(1);
+}
 const hosted = args.includes("--hosted");
 const values = (name) => args.flatMap((arg, index) => (arg === name ? [args[index + 1]] : []));
 const value = (name) => values(name)[0];
@@ -196,17 +216,28 @@ if (has("run", "wait")) {
   process.exit(0);
 }
 if (has("run", "--eval")) {
+  if (launchFails) {
+    process.stderr.write(JSON.stringify({ error: { code: "usage", message: "Gauge couldn't start the batch." } }, null, 2));
+    process.exit(2);
+  }
   const { agents, samples, set } = launch();
+  const ending = failSessions
+    ? { endedBy: "error", outcome: "failed", detail: "Claude Code needs a login." }
+    : askQuestion
+      ? { endedBy: "supervisor_stop", outcome: "canceled", detail: "Stopped: the agent asked a question, and local runs have no user to answer it" }
+      : { endedBy: "supervisor_finish", outcome: "completed" };
   const runs = [];
   for (const { agent } of agents) {
     for (let sample = 1; sample <= samples; sample += 1) {
       const id = "r_" + runs.length;
       fs.writeFileSync(path.join(state, id + ".json"), JSON.stringify({ attempt: 1, configuration: { case: { criteria: set.criteria, prompt: set.promptText } }, durationMs: 4200, id }));
-      runs.push({ agent, case: "eval-1", endedBy: failSessions ? "error" : "supervisor_finish", id, model: "default", outcome: failSessions ? "failed" : "completed", sample, turns: 7, ...(failSessions ? { detail: "Claude Code needs a login." } : {}) });
+      runs.push({ agent, case: "eval-1", id, model: "default", sample, turns: 7, ...ending });
     }
   }
+  // Like Gauge, print the batch, and exit 1 when a session didn't finish.
+  process.stderr.write("Batch b_local\\nStatus: gauge run status --batch b_local --local\\n");
   out({ batchId: "b_local", next: "analyze", runs });
-  process.exit(0);
+  process.exit(ending.outcome === "completed" ? 0 : 1);
 }
 if (has("run", "get") && args.includes("--logs")) {
   process.stdout.write(JSON.stringify({ observedAt: "now", payload: { type: "command", text: "acme deploy" }, seq: 3, turn: 2 }) + "\\n");
@@ -472,10 +503,64 @@ describe("Gauge engine", () => {
     );
     const [result] = report.results;
     expect(result?.status).toBe("fail");
-    expect(result?.trials[0]?.error).toBe(
-      "Gauge session failed (error): Claude Code needs a login."
-    );
+    expect(result?.trials[0]).toMatchObject({
+      error: "Gauge session failed (error): Claude Code needs a login.",
+      gaugeRunId: "r_0",
+    });
     expect(existsSync(path.join(gauge.state, "analysis-r_0.json"))).toBeFalsy();
+  });
+
+  it("judges a session Gauge stopped because the agent asked a question", async () => {
+    const gauge = await fakeGauge({ askQuestion: true });
+    const prompts: string[] = [];
+    const judge = scriptedJudge((text) => {
+      prompts.push(text);
+      return {
+        assessability: "ASSESSED",
+        criteria: criterionIds(text).map((criterionId) => ({
+          criterionId,
+          files: [],
+          outcome: "FAIL",
+          reasoning: "asked instead of deploying",
+          seqs: [3],
+        })),
+        limitation: "",
+      };
+    });
+    const report = await runEvals(
+      [gaugeTarget({ agents: ["claude-code"], trials: 1 })],
+      options(gauge, { gauge: { command: gauge.command, judge } })
+    );
+    const [result] = report.results;
+    expect(result?.status).toBe("fail");
+    expect(result?.trials[0]).toMatchObject({
+      assertions: [
+        { message: "asked instead of deploying", passed: false },
+        { message: "asked instead of deploying", passed: false },
+      ],
+      gaugeRunId: "r_0",
+      passed: false,
+    });
+    expect(result?.trials[0]?.error).toBeUndefined();
+    expect(prompts[0]).toContain(
+      "canceled, ended by supervisor_stop (Stopped: the agent asked a question, and local runs have no user to answer it), 7 turns"
+    );
+    expect(
+      existsSync(path.join(gauge.state, "analysis-r_0.json"))
+    ).toBeTruthy();
+  });
+
+  it("fails the launch with Gauge's message when Gauge prints no batch", async () => {
+    const gauge = await fakeGauge({ launchFails: true });
+    const report = await runEvals(
+      [gaugeTarget({ agents: ["claude-code"], trials: 1 })],
+      options(gauge)
+    );
+    const [result] = report.results;
+    expect(result?.status).toBe("fail");
+    expect(result?.trials[0]?.error).toMatch(
+      /^gauge run --eval ev_1 .* exited 2: .*Gauge couldn't start the batch\./su
+    );
   });
 
   it("fails the trial when the judge never answers with valid JSON", async () => {
@@ -668,6 +753,25 @@ describe("Gauge engine", () => {
     );
     const calls = await gauge.calls();
     expect(calls.some((call) => call.includes("inspect"))).toBeFalsy();
+  });
+
+  it("skips hosted runs with Gauge's fix when you're not signed in to Gauge", async () => {
+    const gauge = await fakeGauge({ hostedLogin: false });
+    const report = await runEvals(
+      [gaugeTarget({ trials: 1 })],
+      options(gauge, { gauge: { command: gauge.command, hosted: true } })
+    );
+    expect(report.results.map((result) => result.status)).toStrictEqual([
+      "skip",
+      "skip",
+    ]);
+    expect(report.results[0]?.reason).toBe(
+      "Hosted Gauge needs a Gauge account. Not logged in. Run `gauge auth login` or set GAUGE_API_TOKEN."
+    );
+    const calls = await gauge.calls();
+    expect(
+      calls.some((call) => call[0] === "eval" || call[0] === "run")
+    ).toBeFalsy();
   });
 });
 
@@ -967,6 +1071,30 @@ describe(toVerdict, () => {
   it("rejects answers without criteria", () => {
     expect(() => toVerdict({ assessability: "ASSESSED" }, frozen)).toThrow(
       "the judge's answer has no criteria list"
+    );
+  });
+});
+
+describe(codexFailure, () => {
+  it("shows Codex's last error, not its banner, with a login hint", () => {
+    const output = [
+      "WARNING: This thread is configured to ask a human for approval.",
+      "OpenAI Codex v0.174.0",
+      "--------",
+      "user",
+      "You are grading a coding agent's recorded session.",
+      "ERROR: Reconnecting... 5/5",
+      "ERROR: unexpected status 401 Unauthorized: Missing bearer or basic authentication in header",
+    ].join("\n");
+    expect(codexFailure({ code: 1, output, timedOut: false })).toBe(
+      "the judge exited 1: unexpected status 401 Unauthorized: Missing bearer or basic authentication in header Check the Codex judge's login: run `codex login`, or set CODEX_HOME to a Codex home that has one, or set OPENAI_API_KEY."
+    );
+  });
+
+  it("falls back to the end of what Codex printed", () => {
+    const output = `${"banner ".repeat(200)}\nthe model refused`;
+    expect(codexFailure({ code: 2, output, timedOut: false })).toMatch(
+      /^the judge exited 2: .*the model refused$/su
     );
   });
 });

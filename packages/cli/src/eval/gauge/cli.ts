@@ -87,7 +87,8 @@ export const parseJsonOutput = <T>(text: string): T => {
   throw new Error(`Gauge didn't print JSON: ${trimmed.slice(0, 200)}`);
 };
 
-const failure = (args: readonly string[], result: ExecResult) => {
+/** An error for a `gauge` command that failed, with Gauge's own message. */
+export const failure = (args: readonly string[], result: ExecResult) => {
   const detail = (result.stderr.trim() || result.stdout.trim()).slice(0, 800);
   const what = result.timedOut ? "timed out" : `exited ${result.code}`;
   return new Error(`gauge ${args.join(" ")} ${what}: ${detail}`);
@@ -170,6 +171,32 @@ export const localRuntimeProblem = async (
   }
   const message = problem?.message ?? "Gauge's runtime isn't ready.";
   return `${message} ${problem?.hint ?? "Run gauge local runtime pull."}`.trim();
+};
+
+/**
+ * Why hosted runs can't start, such as no Gauge login, or undefined when
+ * Gauge says you're signed in.
+ */
+export const hostedProblem = async (
+  cli: GaugeCli
+): Promise<string | undefined> => {
+  const result = await cli.run(["auth", "status", "-o", "json"]);
+  if (result.code === 0 && !result.timedOut) {
+    return;
+  }
+  // Gauge prints its JSON error on stderr.
+  let message: string | undefined;
+  for (const text of [result.stderr, result.stdout]) {
+    try {
+      message ??= parseJsonOutput<{ error?: { message?: string } }>(text).error
+        ?.message;
+    } catch {
+      // Not Gauge's JSON error; try the other stream, then fall back.
+    }
+  }
+  const detail =
+    message ?? (result.stderr.trim() || result.stdout.trim()).slice(0, 300);
+  return `Hosted Gauge needs a Gauge account. ${detail}`.trim();
 };
 
 /** Whether `root` or a parent directory is already a Gauge workspace. */

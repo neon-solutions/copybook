@@ -429,6 +429,39 @@ export const claudeFailure = (output: {
   return `the judge exited ${output.code}: ${message.slice(0, MAX_ERROR)}${auth ? ` ${AUTH_HINT}` : ""}`;
 };
 
+const CODEX_AUTH_HINT =
+  "Check the Codex judge's login: run `codex login`, or set CODEX_HOME to a Codex home that has one, or set OPENAI_API_KEY.";
+const CODEX_ERROR = /^ERROR:\s*/u;
+const AUTH_FAILURE = /\b(?:401|403)\b|unauthori[sz]ed/iu;
+/**
+ * Codex echoes the whole prompt before it answers, so its output can be
+ * longer than the usual cap. Keep enough that the errors at the end survive.
+ */
+const CODEX_MAX_OUTPUT = 4 * 1024 * 1024;
+
+/**
+ * Why the Codex judge failed. Codex prints a banner and echoes the prompt
+ * first, so the reason is its last `ERROR:` line, or else the end of what
+ * it printed.
+ */
+export const codexFailure = (output: {
+  code: number | null;
+  output: string;
+  timedOut: boolean;
+}) => {
+  if (output.timedOut) {
+    return "the judge timed out";
+  }
+  const errors = output.output
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => CODEX_ERROR.test(line));
+  const last = errors.at(-1)?.replace(CODEX_ERROR, "");
+  const message = last ?? output.output.trim().slice(-MAX_ERROR);
+  const auth = AUTH_FAILURE.test(message);
+  return `the judge exited ${output.code}: ${message.slice(0, MAX_ERROR)}${auth ? ` ${CODEX_AUTH_HINT}` : ""}`;
+};
+
 /**
  * Claude Code in print mode with its built-in tools disabled and no MCP
  * servers, so it can only read the prompt and answer. It uses your login
@@ -484,7 +517,8 @@ export const claudeJudge = (model?: string): Judge => ({
  * Codex in its read-only sandbox, answering in the verdict schema. Codex
  * has no switch to drop its tools, so unlike the Claude judge it can still
  * read files and run read-only commands; it runs in an empty directory.
- * It uses your ChatGPT login or `OPENAI_API_KEY`.
+ * It uses your ChatGPT login or `OPENAI_API_KEY`, from `CODEX_HOME` when
+ * that's set.
  */
 export const codexJudge = (model?: string): Judge => ({
   available: () => hasCommand("codex"),
@@ -508,15 +542,16 @@ export const codexJudge = (model?: string): Judge => ({
         ...(model ? ["-m", model] : []),
         "-",
       ],
-      { cwd, env: pick(CODEX_ENV), input: prompt, timeoutMs }
+      {
+        cwd,
+        env: pick(CODEX_ENV),
+        input: prompt,
+        maxOutput: CODEX_MAX_OUTPUT,
+        timeoutMs,
+      }
     );
     if (result.code !== 0 || result.timedOut) {
-      return {
-        error: result.timedOut
-          ? "the judge timed out"
-          : `the judge exited ${result.code}: ${result.output.trim().slice(0, MAX_ERROR)}`,
-        raw: result.output,
-      };
+      return { error: codexFailure(result), raw: result.output };
     }
     try {
       const text = await readFile(answerFile, "utf-8");

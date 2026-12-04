@@ -4,6 +4,14 @@ description: What changed in each release.
 metaDescription: "What changed in each release of @copybook/core and @copybook/cli: new commands and flags, fixes, and the breaking changes a 0.x minor release can bring."
 ---
 
+## Unreleased
+
+**Fixes in `@copybook/cli`:**
+
+- A Gauge session that stops because the agent asked a question is judged on what the agent did up to then, and keeps its Gauge run id. Before, Gauge's exit code made Copybook drop the whole run and report Gauge's launch output as the error.
+- When the Codex judge fails, the trial shows Codex's own error, such as `401 Unauthorized`, with a login hint, instead of the banner Codex prints first. The Codex judge also keeps enough output that the error survives a long transcript.
+- `copybook eval --hosted` without a Gauge account skips the Gauge evals with "Hosted Gauge needs a Gauge account" and Gauge's fix, and the exit code stays 0. Before, it failed with "No organization selected".
+
 ## 0.6.0
 
 Released December 3, 2026.
