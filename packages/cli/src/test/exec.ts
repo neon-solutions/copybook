@@ -16,6 +16,11 @@ export interface ExecOptions {
   input?: string;
   /** Characters kept per stream before truncating. Defaults to 64 KiB. */
   maxOutput?: number;
+  /**
+   * Keep the end of long output instead of the start, for commands that
+   * print their errors last.
+   */
+  keepTail?: boolean;
   timeoutMs?: number;
 }
 
@@ -60,8 +65,14 @@ export const baseEnv = (): Record<string, string> => {
   return env;
 };
 
-const clip = (text: string, max = MAX_OUTPUT) =>
-  text.length > max ? `${text.slice(0, max)}\n… (truncated)` : text;
+const clip = (text: string, max = MAX_OUTPUT, keepTail = false) => {
+  if (text.length <= max) {
+    return text;
+  }
+  return keepTail
+    ? `(truncated) …\n${text.slice(-max)}`
+    : `${text.slice(0, max)}\n… (truncated)`;
+};
 
 /** Kill the child and any grandchildren started in its process group. */
 const killProcessTree = (child: ChildProcess, pid: number | undefined) => {
@@ -125,7 +136,14 @@ const trackLiveChild = (child: ChildProcess) => {
 export const exec = (
   command: string,
   args: readonly string[],
-  { cwd, env, input, maxOutput, timeoutMs = DEFAULT_TIMEOUT_MS }: ExecOptions
+  {
+    cwd,
+    env,
+    input,
+    keepTail,
+    maxOutput,
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+  }: ExecOptions
 ): Promise<ExecResult> => {
   const started = performance.now();
   const { promise, resolve } = Promise.withResolvers<ExecResult>();
@@ -164,9 +182,9 @@ export const exec = (
     resolve({
       code,
       durationMs: performance.now() - started,
-      output: clip(output, maxOutput),
-      stderr: clip(stderr, maxOutput),
-      stdout: clip(stdout, maxOutput),
+      output: clip(output, maxOutput, keepTail),
+      stderr: clip(stderr, maxOutput, keepTail),
+      stdout: clip(stdout, maxOutput, keepTail),
       timedOut,
     });
   };

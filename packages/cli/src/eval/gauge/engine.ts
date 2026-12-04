@@ -13,6 +13,7 @@ import {
   createGaugeCli,
   gaugeVersion,
   hasGaugeWorkspace,
+  hostedProblem,
   localRuntimeProblem,
 } from "./cli";
 import type { GaugeCli, GaugeSettings } from "./cli";
@@ -124,7 +125,7 @@ const blocker = async (
   judge: Judge | undefined
 ) => {
   if (settings.hosted) {
-    return;
+    return hostedProblem(cli);
   }
   const problem = await localRuntimeProblem(cli, settings);
   if (problem) {

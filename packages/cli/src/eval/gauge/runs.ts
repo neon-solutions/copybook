@@ -4,6 +4,7 @@ import path from "node:path";
 
 import type { GaugeAgent } from "../define";
 import type { AssertionOutcome, EvalTrial } from "../types";
+import { failure, parseJsonOutput } from "./cli";
 import type { GaugeCli } from "./cli";
 import { agentFromGauge } from "./eval-sets";
 import {
@@ -121,6 +122,17 @@ const JUDGE_ATTEMPTS = 2;
 export const jobKey = (id: string, agent: string) => `${id}\u0000${agent}`;
 
 const isTimeout = (endedBy: string) => /timeout|deadline/iu.test(endedBy);
+
+/**
+ * Gauge stops a local session when the agent asks a question, since no one
+ * can answer it. The agent worked up to that point, and asking can be what
+ * the prompt led it to do, so the session is judged like a finished one.
+ */
+const askedQuestion = (run: LocalRunSummary) =>
+  run.outcome === "canceled" && /asked a question/iu.test(run.detail ?? "");
+
+const judgeable = (run: LocalRunSummary) =>
+  run.outcome === "completed" || askedQuestion(run);
 
 export const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
@@ -312,7 +324,7 @@ const judgeLocalRun = async (
   };
   const header = `gauge run ${run.id} · ${run.agent} ${run.model} · sample ${run.sample} · ${run.outcome} (${run.endedBy})${run.detail ? `\n${run.detail}` : ""}\n`;
 
-  if (run.outcome !== "completed") {
+  if (!judgeable(run)) {
     await writeTranscript(context.root, job, run.sample, header);
     return {
       ...base,
@@ -336,7 +348,7 @@ const judgeLocalRun = async (
     criteria,
     diff: changes,
     events,
-    outcome: `${run.outcome}, ended by ${run.endedBy}, ${run.turns ?? "?"} turns`,
+    outcome: `${run.outcome}, ended by ${run.endedBy}${run.detail ? ` (${run.detail})` : ""}, ${run.turns ?? "?"} turns`,
     task: session.configuration?.case?.prompt ?? job.prompt,
   });
   const workdir = await mkdtemp(path.join(os.tmpdir(), "copybook-judge-"));
@@ -443,6 +455,31 @@ const withLogins = async (
   };
 };
 
+/**
+ * Runs one local batch. Gauge exits non-zero when a session doesn't finish,
+ * such as one stopped because the agent asked a question, but it still
+ * prints the batch, so those runs are kept. Throws only when there's no batch.
+ */
+const launchBatch = async (
+  context: RunContext,
+  flags: readonly string[],
+  timeoutMs: number
+): Promise<LocalBatch> => {
+  const args = [...flags, "-o", "json"];
+  const result = await context.cli.run(args, { timeoutMs });
+  if (!result.timedOut) {
+    try {
+      const batch = parseJsonOutput<LocalBatch>(result.stdout);
+      if (Array.isArray(batch.runs)) {
+        return batch;
+      }
+    } catch {
+      // Gauge printed no batch; report its error below.
+    }
+  }
+  throw failure(args, result);
+};
+
 /** Launches each eval set in local Docker, one at a time, then judges each run. */
 export const runLocal = async (
   context: RunContext,
@@ -466,9 +503,10 @@ export const runLocal = async (
     }
     let batch: LocalBatch | undefined;
     try {
-      batch = await context.cli.json<LocalBatch>(
+      batch = await launchBatch(
+        context,
         [...launchFlags(launch, true), ...image],
-        { timeoutMs: timeoutFor(launch) }
+        timeoutFor(launch)
       );
     } catch (error) {
       // A killed batch can leave sessions behind; Gauge keeps the evidence.
