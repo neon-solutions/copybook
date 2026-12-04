@@ -9,7 +9,7 @@
 import type { ReactNode } from "react";
 
 import { CopybookMark } from "@/components/copybook-mark";
-import { LetterMark, PGliteMark } from "@/components/neon-labs/marks";
+import { PGliteMark } from "@/components/neon-labs/marks";
 
 export const NEON_LABS = {
   name: "Neon Labs",
@@ -41,13 +41,6 @@ export const NEON_LABS_PROJECTS = [
     id: "pglite",
     mark: (className) => <PGliteMark className={className} />,
     name: "PGlite",
-  },
-  {
-    description: "AI builds UI components, forever",
-    href: "https://endless-ui-flame.vercel.app",
-    id: "endless-ui",
-    mark: (className) => <LetterMark className={className} letter="E" />,
-    name: "Endless UI",
   },
 ] as const satisfies readonly LabsProject[];
 
