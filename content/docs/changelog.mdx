@@ -29,6 +29,12 @@ Released December 3, 2026.
 - Each prompt with a Gauge eval becomes one saved eval set in Gauge, named `<id> · <title>` and tagged `copybook`, with its area, its placements, and the eval's `tags`. A new `journey` option files it under a hosted Gauge journey such as `onboarding`. When the prompt changes, Copybook updates the same eval set, so Gauge keeps one history per prompt across revisions.
 - Studio shows a Gauge badge on Gauge results, with each criterion's verdict and the judge's reasoning.
 
+**Fixes in `@copybook/core`:**
+
+- A param is labelled where the template reads it, not wherever its value appears. Before, `render` matched interpolated text against param values, so two params with the same value both took the first one's name, and a constant or a transformed value that equalled a param, such as `` t`git diff ${"main"}` `` next to a `branch` of `"main"`, was labelled as that param. Agent Prompt then dropped an input, and filling one param rewrote the other, or the constant. `render` now runs each template a second time, with a fresh value for each param, to see which interpolations read which param. A template that branches on a value labels a value only when exactly one param has it.
+- A real secret is marked wherever it appears in the copied text, so Agent Prompt drops its `openIn` links. Before, a secret that shared a value with another param, came from `.default()` or `.example()`, or sat inside derived text, such as ``t.cmd(`curl -H "Bearer ${token}"`)``, had no `secret: true`, and the links kept it in their URLs. Text that holds a real secret now carries `secret: true`, and so does a param whose value holds one, with `holdsSecret: true`.
+- A param that renders `""`, or an optional param that is omitted, gets an empty param node, so Agent Prompt shows an input for it and filling it works.
+
 **New in the components:**
 
 - The components are in shadcn's [registry directory](https://ui.shadcn.com/docs/directory) as `@copybook`, so `npx shadcn@latest add @copybook/agent-prompt` installs one with no `components.json` setup. The install commands in the docs use these names. Full URLs such as `https://copybook.dev/r/agent-prompt.json` still work.
