@@ -26,6 +26,7 @@ import {
   evalSetTags,
   ownsEvalSet,
 } from "../src/eval/gauge/eval-sets";
+import type { SavedEvalSet } from "../src/eval/gauge/eval-sets";
 import {
   claudeFailure,
   codexFailure,
@@ -170,7 +171,8 @@ const applyFlags = (set) => {
   if (value("--ref")) set.repoRef = value("--ref");
   if (value("--journey")) {
     if (!hosted) { out({ error: { code: "usage", message: "Agent journeys require hosted evals; pass --hosted" } }); process.exit(2); }
-    set.journey = { id: "j_" + value("--journey"), name: value("--journey") };
+    const JOURNEYS = { onboarding: "Onboarding", "activation-cross-sell": "Activation / Cross-sell" };
+    set.journey = { id: "j_" + value("--journey"), name: JOURNEYS[value("--journey")] ?? value("--journey") };
   }
   return set;
 };
@@ -844,6 +846,39 @@ describe(editFlags, () => {
     ]);
   });
 
+  it("matches a hosted journey by the display name or id Gauge returns", () => {
+    const journey = (value: SavedEvalSet["journey"]) =>
+      editFlags(spec, { ...saved, journey: value }, files, true);
+    expect(journey({ id: "j_1", name: "Onboarding" })).toStrictEqual([]);
+    expect(journey("Onboarding")).toStrictEqual([]);
+    expect(
+      journey({ id: "onboarding", name: "Getting started" })
+    ).toStrictEqual([]);
+    expect(
+      editFlags(
+        setSpec({ journey: "activation-cross-sell", trials: 1 }),
+        { ...saved, journey: { id: "j_2", name: "Activation / Cross-sell" } },
+        files,
+        true
+      )
+    ).toStrictEqual([]);
+    expect(journey({ id: "j_3", name: "Maintenance" })).toStrictEqual([
+      "--journey",
+      "onboarding",
+    ]);
+  });
+
+  it("never matches two journeys whose names have no letters or digits to compare", () => {
+    expect(
+      editFlags(
+        setSpec({ journey: "導入", trials: 1 }),
+        { ...saved, journey: { id: "j_4", name: "オンボーディング" } },
+        files,
+        true
+      )
+    ).toStrictEqual(["--journey", "導入"]);
+  });
+
   it("sends only what changed", () => {
     const changed = setSpec({
       criteria: [{ name: "Deploys", rubric: "Runs acme deploy." }],
@@ -958,18 +993,22 @@ describe("organizing prompts in Gauge", () => {
 
   it("files the eval under its journey on hosted Gauge, and tags it locally", async () => {
     const gauge = await fakeGauge();
-    await runEvals(
-      [gaugeTarget({ journey: "onboarding", tags: ["launch"], trials: 1 })],
-      options(gauge, { gauge: { command: gauge.command, hosted: true } })
-    );
+    const hosted = () =>
+      runEvals(
+        [gaugeTarget({ journey: "onboarding", tags: ["launch"], trials: 1 })],
+        options(gauge, { gauge: { command: gauge.command, hosted: true } })
+      );
+    await hosted();
+    await hosted();
     const [set] = JSON.parse(
       await readFile(path.join(gauge.state, "evals.json"), "utf-8")
-    ) as { journey: unknown; tags: string[] }[];
+    ) as { journey: unknown; revision: number; tags: string[] }[];
     expect(set?.journey).toStrictEqual({
       id: "j_onboarding",
-      name: "onboarding",
+      name: "Onboarding",
     });
     expect(set?.tags).toContain("launch");
+    expect(set?.revision).toBe(1);
 
     const local = await fakeGauge();
     const report = await runEvals(

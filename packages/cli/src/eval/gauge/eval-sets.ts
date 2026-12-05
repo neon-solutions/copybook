@@ -124,8 +124,26 @@ const agentFlag = ({ agent, models }: EvalSetSpec["agents"][number]) =>
 const sameList = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((item, index) => item === b[index]);
 
-const journeyName = (journey: SavedEvalSet["journey"]) =>
-  typeof journey === "string" ? journey : (journey?.name ?? journey?.id);
+const journeySlug = (value: string) =>
+  value
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9]+/gu, "-")
+    .replaceAll(/^-|-$/gu, "");
+
+/**
+ * Hosted Gauge returns a journey's display name, such as "Activation /
+ * Cross-sell", for the `activation-cross-sell` a spec names, and takes a
+ * custom journey by id or name.
+ */
+const sameJourney = (saved: SavedEvalSet["journey"], journey: string) => {
+  const names = typeof saved === "string" ? [saved] : [saved?.id, saved?.name];
+  const slug = journeySlug(journey);
+  return names.some(
+    (name) =>
+      typeof name === "string" &&
+      (name === journey || (slug !== "" && journeySlug(name) === slug))
+  );
+};
 
 /** Criteria for `--criteria-file`, keeping the ids of criteria whose name is unchanged. */
 const criteriaWithIds = (spec: EvalSetSpec, saved?: SavedEvalSet) =>
@@ -201,7 +219,7 @@ export const editFlags = (
     flags.push(...spec.tags.flatMap((tag) => ["--tag", tag]));
   }
   flags.push(...repoFlags(spec, saved));
-  if (hosted && spec.journey && journeyName(saved.journey) !== spec.journey) {
+  if (hosted && spec.journey && !sameJourney(saved.journey, spec.journey)) {
     flags.push("--journey", spec.journey);
   }
   return flags;
