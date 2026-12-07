@@ -42,6 +42,8 @@ jobs:
         run: pnpm test
       - name: Check package exports and size
         run: pnpm check:packages
+      - name: Check CLI speed on a large project
+        run: pnpm bench:budget
       - name: Check content snapshots
         run: pnpm check:content
       - name: Test content
