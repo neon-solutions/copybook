@@ -19,6 +19,12 @@ uniform float u_white_flare;
 uniform vec3 u_color1;
 uniform vec3 u_color2;
 uniform vec3 u_color3;
+// Light mode: the palette goes through a colour matrix, then inverts.
+uniform mat3 u_tone;
+uniform float u_invert;
+// Optional vignette: an ellipse that fades the field to transparent.
+uniform float u_masked;
+uniform vec4 u_ellipse; // centre xy and radii zw, in device pixels
 
 float hash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -202,7 +208,16 @@ void main() {
 
   // Opaque over black: the field is its own backdrop, so screenshots,
   // recordings, and the page all see the same image.
-  vec3 outColor = min(bars.rgb, vec3(1.0)) * u_intensity;
-  gl_FragColor = vec4(outColor, 1.0);
+  vec3 lit = clamp(min(bars.rgb, vec3(1.0)) * u_intensity, 0.0, 1.0);
+  vec3 toned = clamp(u_tone * lit, 0.0, 1.0);
+  vec3 outColor = mix(toned, 1.0 - toned, u_invert);
+
+  // Radial fade: transparent inside 70% of the ellipse, opaque at its edge.
+  float alpha = 1.0;
+  if (u_masked > 0.5) {
+    float r = length((gl_FragCoord.xy - u_ellipse.xy) / u_ellipse.zw);
+    alpha = clamp((r - 0.7) / 0.3, 0.0, 1.0);
+  }
+  gl_FragColor = vec4(outColor * alpha, alpha);
 }
 `;

@@ -31,6 +31,28 @@ const IGNORED_SEGMENTS = new Set([
   "node_modules",
 ]);
 const RELOAD_DEBOUNCE_MS = 150;
+/** How long the watcher ignores snapshot writes the workspace made itself. */
+const OWN_WRITE_GRACE_MS = 1000;
+
+/**
+ * Whether a watcher event comes from writing snapshots: a file in the
+ * snapshots directory, the directory or its parents being created, or the
+ * event macOS reports for the watched root itself.
+ */
+const isSnapshotWrite = (
+  { root, snapshotsDir }: { root: string; snapshotsDir: string },
+  file: string
+) => {
+  if (file === path.basename(root)) {
+    return true;
+  }
+  const changed = path.resolve(root, file);
+  return (
+    changed.startsWith(snapshotsDir + path.sep) ||
+    snapshotsDir === changed ||
+    snapshotsDir.startsWith(changed + path.sep)
+  );
+};
 
 export type WorkspaceEvent =
   | { loadedAt: string; type: "change" }
@@ -104,6 +126,9 @@ export const openWorkspace = async (
       ));
   let analysis = await analyzeProject(await load());
   let stale = false;
+  // `queue` reloads after its own snapshot writes, so the watcher can skip
+  // the events those writes cause instead of reloading a second time.
+  let ownWritesUntil = 0;
   let chain: Promise<unknown> = Promise.resolve();
   let watcher: FSWatcher | undefined;
   let timer: NodeJS.Timeout | undefined;
@@ -125,10 +150,15 @@ export const openWorkspace = async (
     return run;
   };
 
+  // `git log` per snapshot, until the next reload: Studio asks again on
+  // every visit to a definition.
+  let histories = new Map<string, ReturnType<typeof fileHistory>>();
+
   const reload = () =>
     serialize(async () => {
       stale = false;
       analysis = await analyzeProject(await load());
+      histories = new Map();
       return analysis;
     });
 
@@ -152,10 +182,18 @@ export const openWorkspace = async (
     history: async (id) => {
       const latest = await current();
       const { entry } = requireDefinition(latest, id);
-      return fileHistory(
-        latest.project.config.root,
-        snapshotFile(latest.project.config, latest.snapshots, entry.id)
+      const file = snapshotFile(
+        latest.project.config,
+        latest.snapshots,
+        entry.id
       );
+      let history = histories.get(file);
+      if (!history) {
+        history = fileHistory(latest.project.config.root, file);
+        histories.set(file, history);
+        history.catch(() => histories.delete(file));
+      }
+      return history;
     },
     onChange: (listener) => {
       listeners.add(listener);
@@ -163,6 +201,7 @@ export const openWorkspace = async (
     },
     queue: async (task) => {
       const result = await serialize(async () => task(await current()));
+      ownWritesUntil = Date.now() + OWN_WRITE_GRACE_MS;
       stale = true;
       const latest = await current();
       emit({ loadedAt: latest.loadedAt, type: "change" });
@@ -201,6 +240,12 @@ export const openWorkspace = async (
         (_event, file) => {
           const segments = String(file ?? "").split(path.sep);
           if (segments.some((segment) => IGNORED_SEGMENTS.has(segment))) {
+            return;
+          }
+          if (
+            Date.now() < ownWritesUntil &&
+            isSnapshotWrite(analysis.project.config, String(file ?? ""))
+          ) {
             return;
           }
           stale = true;

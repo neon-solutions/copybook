@@ -12,6 +12,9 @@ import { NeonAurora } from "@/components/neon-aurora/neon-aurora";
 import { setupPrompt } from "@/content/definitions/get-started";
 import { HOME } from "@/lib/home";
 
+/** Clears an ellipse around the hero copy, so the bars never sit behind the headline. */
+const AURORA_VIGNETTE = { centerY: 390, radiusX: 640, radiusY: 330 } as const;
+
 /** The copy rises in, staggered, while the aurora comes alive. */
 export const Hero = ({ window }: { window?: ReactNode }) => (
   <section
@@ -23,8 +26,8 @@ export const Hero = ({ window }: { window?: ReactNode }) => (
       aria-hidden="true"
       className="hero-backdrop bg-background pointer-events-none absolute inset-x-0 top-0 -z-10 overflow-hidden"
     >
-      {/* The shader draws on black; light mode inverts it to ink on paper. */}
-      <NeonAurora className="hero-mask absolute inset-0 hue-rotate-180 invert dark:hue-rotate-0 dark:invert-0" />
+      {/* The shader draws on black; light mode maps it to ink on paper. */}
+      <NeonAurora className="absolute inset-0" vignette={AURORA_VIGNETTE} />
       <div className="to-background absolute inset-x-0 bottom-0 h-1/2 bg-linear-to-b from-transparent" />
     </div>
 

@@ -73,10 +73,13 @@ const aliasIssues = (definitions: readonly LoadedDefinition[]): Issue[] => {
 
 /**
  * Renders a snapshot for every definition and validates the project:
- * examples, deterministic rendering, placements, and aliases.
+ * examples, deterministic rendering, placements, and aliases. Commands that
+ * only need the snapshots pass `determinism: false` to render each
+ * definition once instead of twice.
  */
 export const buildSnapshots = (
-  project: Project
+  project: Project,
+  { determinism = true }: { determinism?: boolean } = {}
 ): { issues: Issue[]; snapshots: Snapshot[] } => {
   const issues: Issue[] = [...aliasIssues(project.definitions)];
   const snapshots: Snapshot[] = [];
@@ -85,7 +88,9 @@ export const buildSnapshots = (
     issues.push(...placementIssues(project, loaded));
     try {
       const snapshot = createSnapshot(project.config, loaded);
-      const again = createSnapshot(project.config, loaded);
+      const again = determinism
+        ? createSnapshot(project.config, loaded)
+        : snapshot;
       if (again.content !== snapshot.content) {
         issues.push({
           code: "nondeterministic",

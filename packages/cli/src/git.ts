@@ -38,10 +38,17 @@ const git = async (cwd: string, args: string[]) => {
 };
 
 /**
- * Reject option-like refs, then resolve `base` to a commit SHA so later git
- * args cannot treat it as an option.
+ * Resolved refs, briefly: one command asks for the same base many times,
+ * but a long-running Studio or MCP server must see new commits.
  */
-const resolveCommit = async (cwd: string, base: string): Promise<string> => {
+const COMMIT_TTL_MS = 2000;
+const commits = new Map<string, { at: number; sha: Promise<string> }>();
+
+/** Resolves `base` to a commit SHA, rejecting option-like refs first. */
+const resolveCommitUncached = async (
+  cwd: string,
+  base: string
+): Promise<string> => {
   if (base.startsWith("-")) {
     throw new CopybookError(
       "INVALID_OPTION",
@@ -69,6 +76,22 @@ const resolveCommit = async (cwd: string, base: string): Promise<string> => {
 };
 
 /**
+ * Reject option-like refs, then resolve `base` to a commit SHA so later git
+ * args cannot treat it as an option.
+ */
+const resolveCommit = (cwd: string, base: string): Promise<string> => {
+  const key = `${cwd}\u0000${base}`;
+  const cached = commits.get(key);
+  if (cached && Date.now() - cached.at < COMMIT_TTL_MS) {
+    return cached.sha;
+  }
+  const sha = resolveCommitUncached(cwd, base);
+  commits.set(key, { at: Date.now(), sha });
+  sha.catch(() => commits.delete(key));
+  return sha;
+};
+
+/**
  * The real path of `target`, resolving symlinks in its existing ancestors,
  * because git reports real paths. `target` itself may not exist yet.
  */
@@ -83,10 +106,20 @@ const realPath = async (target: string): Promise<string> => {
   }
 };
 
+/** Top-level directories by cwd. A repository's root doesn't move. */
+const toplevels = new Map<string, Promise<string>>();
+
 /** The repository's top-level directory, as git reports it (a real path). */
-const toplevel = async (cwd: string) => {
-  const stdout = await git(cwd, ["rev-parse", "--show-toplevel"]);
-  return stdout.trim();
+const toplevel = (cwd: string) => {
+  let root = toplevels.get(cwd);
+  if (!root) {
+    root = git(cwd, ["rev-parse", "--show-toplevel"]).then((stdout) =>
+      stdout.trim()
+    );
+    toplevels.set(cwd, root);
+    root.catch(() => toplevels.delete(cwd));
+  }
+  return root;
 };
 
 /**

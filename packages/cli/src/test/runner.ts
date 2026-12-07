@@ -12,9 +12,10 @@ import type { ExecResult } from "./exec";
 import { caseDir, npmSandbox } from "./sandbox";
 import { checkSyntax } from "./syntax";
 import type { Check } from "./syntax";
+import { typecheckAll } from "./typecheck";
+import type { TypecheckJob } from "./typecheck";
 import type { TestCase, TestReport, TestResult } from "./types";
 
-const TYPECHECK_PACKAGES = ["typescript@^7", "@types/node@^24"];
 const OUTPUT_TAIL_LINES = 30;
 
 export interface RunOptions {
@@ -66,47 +67,6 @@ const failure = (result: ExecResult, what: string): Outcome => ({
     : `${what} exited with ${result.code}\n${tail(result.output)}`,
   status: "fail",
 });
-
-const typecheck = async (
-  testCase: TestCase,
-  root: string,
-  code: string
-): Promise<Outcome> => {
-  const sandbox = await npmSandbox(root, [
-    ...(testCase.deps?.npm ?? []),
-    ...TYPECHECK_PACKAGES,
-  ]);
-  const dir = await caseDir(
-    sandbox,
-    `${testCase.id}-${testCase.variant ?? ""}`
-  );
-  const file = path.join(dir, "snippet.ts");
-  // `export {}` makes the file a module, so top-level await is allowed.
-  await writeFile(file, `${code}\nexport {};\n`);
-  const result = await exec(
-    path.join(sandbox, "node_modules", ".bin", "tsc"),
-    [
-      // Sandboxes can sit below a project's tsconfig.json; these flags decide.
-      "--ignoreConfig",
-      "--noEmit",
-      "--strict",
-      "--target",
-      "es2022",
-      "--module",
-      "esnext",
-      "--moduleResolution",
-      "bundler",
-      "--skipLibCheck",
-      "--types",
-      "node",
-      "--lib",
-      "es2022,dom",
-      file,
-    ],
-    { cwd: dir }
-  );
-  return result.code === 0 ? { status: "pass" } : failure(result, "tsc");
-};
 
 let uvAvailable: Promise<boolean> | undefined;
 
@@ -292,6 +252,76 @@ const runTier = async (
   }
 };
 
+const resultOf = (
+  testCase: TestCase,
+  outcome: Outcome,
+  durationMs: number,
+  secrets: readonly string[] = []
+): TestResult => {
+  const base = {
+    durationMs,
+    id: testCase.id,
+    tier: testCase.tier,
+    ...(testCase.label ? { label: testCase.label } : {}),
+    ...(testCase.variant ? { variant: testCase.variant } : {}),
+  };
+  if (outcome.status === "pass") {
+    return { ...base, status: "pass" };
+  }
+  const message = outcome.status === "skip" ? outcome.reason : outcome.message;
+  return { ...base, message: redact(message, secrets), status: outcome.status };
+};
+
+/**
+ * Typechecks every typecheck case up front, one `tsc` per sandbox, and
+ * reports each batch as it finishes. A snippet's duration is its share of
+ * its batch.
+ */
+const runTypecheckCases = async (
+  cases: readonly TestCase[],
+  indexes: readonly number[],
+  options: RunOptions,
+  results: TestResult[]
+) => {
+  const jobs: TypecheckJob[] = [];
+  const jobIndexes: number[] = [];
+  for (const index of indexes) {
+    const testCase = cases[index] as TestCase;
+    try {
+      jobs.push({
+        code: renderCode(testCase, standInSecrets(testCase.definition)),
+        testCase,
+      });
+      jobIndexes.push(index);
+    } catch (error) {
+      const result = resultOf(
+        testCase,
+        {
+          message: error instanceof Error ? error.message : String(error),
+          status: "fail",
+        },
+        0
+      );
+      results[index] = result;
+      options.onResult?.(result);
+    }
+  }
+  const started = performance.now();
+  await typecheckAll(jobs, options.root, (group, checks) => {
+    const share = Math.round((performance.now() - started) / group.length);
+    for (const [position, jobIndex] of group.entries()) {
+      const index = jobIndexes[jobIndex] as number;
+      const result = resultOf(
+        cases[index] as TestCase,
+        checks[position] as Outcome,
+        share
+      );
+      results[index] = result;
+      options.onResult?.(result);
+    }
+  });
+};
+
 const runCase = async (
   testCase: TestCase,
   options: RunOptions,
@@ -299,12 +329,6 @@ const runCase = async (
 ): Promise<TestResult> => {
   const started = performance.now();
   const secrets: string[] = [];
-  const base = {
-    id: testCase.id,
-    tier: testCase.tier,
-    ...(testCase.label ? { label: testCase.label } : {}),
-    ...(testCase.variant ? { variant: testCase.variant } : {}),
-  };
 
   let outcome: Outcome;
   try {
@@ -313,11 +337,9 @@ const runCase = async (
     } else if (testCase.tier === "run") {
       outcome = await runTier(testCase, options, fixtures, secrets);
     } else {
+      // Typecheck cases run in batches before the pool; see runTests.
       const code = renderCode(testCase, standInSecrets(testCase.definition));
-      outcome =
-        testCase.tier === "syntax"
-          ? await checkSyntax(testCase.lang, code, options.root)
-          : await typecheck(testCase, options.root, code);
+      outcome = await checkSyntax(testCase.lang, code, options.root);
     }
   } catch (error) {
     outcome = {
@@ -326,17 +348,12 @@ const runCase = async (
     };
   }
 
-  const durationMs = Math.round(performance.now() - started);
-  if (outcome.status === "pass") {
-    return { ...base, durationMs, status: "pass" };
-  }
-  const message = outcome.status === "skip" ? outcome.reason : outcome.message;
-  return {
-    ...base,
-    durationMs,
-    message: redact(message, secrets),
-    status: outcome.status,
-  };
+  return resultOf(
+    testCase,
+    outcome,
+    Math.round(performance.now() - started),
+    secrets
+  );
 };
 
 /** Runs every case, at most `concurrency` at a time, then tears fixtures down. */
@@ -347,11 +364,19 @@ export const runTests = async (
   const startedAt = new Date().toISOString();
   const fixtures = createFixtures(options.runId);
   const results: TestResult[] = Array.from({ length: cases.length });
+  const batched = new Set(
+    cases.flatMap((testCase, index) =>
+      testCase.tier === "typecheck" && !testCase.skip ? [index] : []
+    )
+  );
+  const pooled = cases.flatMap((_, index) =>
+    batched.has(index) ? [] : [index]
+  );
   let next = 0;
 
   const worker = async () => {
-    while (next < cases.length) {
-      const index = next;
+    while (next < pooled.length) {
+      const index = pooled[next] as number;
       next += 1;
       const testCase = cases[index];
       if (testCase) {
@@ -365,9 +390,10 @@ export const runTests = async (
   };
 
   try {
-    await Promise.all(
-      Array.from({ length: Math.max(1, options.concurrency) }, worker)
-    );
+    await Promise.all([
+      runTypecheckCases(cases, [...batched], options, results),
+      ...Array.from({ length: Math.max(1, options.concurrency) }, worker),
+    ]);
   } finally {
     await fixtures.teardown();
   }

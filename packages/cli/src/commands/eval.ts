@@ -180,7 +180,7 @@ export const registerEval = (program: Command) =>
         engine,
         trusted
       );
-      const { snapshots } = buildSnapshots(project);
+      const { snapshots } = buildSnapshots(project, { determinism: false });
       const hashes = new Map(
         snapshots.map((snapshot) => [snapshot.id, snapshot.hash])
       );

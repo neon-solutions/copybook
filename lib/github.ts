@@ -1,6 +1,7 @@
 import { gitConfig } from "@/lib/shared";
 
 const REVALIDATE_SECONDS = 3600;
+const REQUEST_TIMEOUT_MS = 5000;
 
 /**
  * The repository's star count, cached for an hour. `null` when GitHub
@@ -13,6 +14,7 @@ export const getStargazersCount = async (): Promise<number | null> => {
       {
         headers: { Accept: "application/vnd.github+json" },
         next: { revalidate: REVALIDATE_SECONDS },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       }
     );
     if (!response.ok) {

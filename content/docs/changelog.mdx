@@ -4,6 +4,20 @@ description: What changed in each release.
 metaDescription: "What changed in each release of @copybook/core and @copybook/cli: new commands and flags, fixes, and the breaking changes a 0.x minor release can bring."
 ---
 
+## Unreleased
+
+**Faster `@copybook/cli`:**
+
+- `test --tier typecheck` runs one `tsc` for every snippet that shares a sandbox, instead of one per snippet, and splits its errors back per snippet. On 100 snippets a warm run drops from about 3.3 s to 0.5 s.
+- Each command loads only its own code, so `--version` and `--help` no longer load esbuild or the parser: about 100 ms to 70 ms.
+- When no content, config, or tsconfig file changed since the last run, the project's bundle comes from `node_modules/.cache/copybook` without starting esbuild. Each product file's imports are cached in `.copybook/cache/usages.json` by content hash, so `usage` scanning parses only the files that changed.
+- Studio and `copybook mcp` reload once after writing snapshots, instead of twice. Studio serves its UI from memory and caches each definition's git history until the next reload.
+- `copybook report` makes one `git diff` for every changed snapshot instead of one per definition.
+
+**Smaller packages:**
+
+- The `@copybook/cli` tarball drops from 552 kB to 211 kB, and from 2.1 MB to 747 kB unpacked: sourcemaps no longer ship, and the `copybook` binary shares its code with the library instead of bundling a second copy. `@copybook/core` drops from 49 kB to 19 kB.
+
 ## 0.6.2
 
 Released December 4, 2026.
