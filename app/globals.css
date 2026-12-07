@@ -300,24 +300,11 @@
 }
 
 /*
- * The aurora's frame. The mask clears an ellipse around the hero copy, so
- * the bars light the edges and never sit behind the headline.
+ * The aurora's frame. The aurora clears an ellipse around the hero copy in
+ * its shader, so the bars light the edges and never sit behind the headline.
  */
 @utility hero-backdrop {
   height: min(100%, 1100px);
-}
-
-@utility hero-mask {
-  -webkit-mask-image: radial-gradient(
-    ellipse 640px 330px at 50% 390px,
-    transparent 70%,
-    #000 100%
-  );
-  mask-image: radial-gradient(
-    ellipse 640px 330px at 50% 390px,
-    transparent 70%,
-    #000 100%
-  );
 }
 
 /* `hero-delay-250` staggers an entrance by 250ms. */
@@ -346,13 +333,11 @@
 
 @keyframes hero-enter {
   from {
-    filter: blur(8px);
     opacity: 0;
     transform: translateY(14px);
   }
 
   to {
-    filter: none;
     opacity: 1;
     transform: none;
   }

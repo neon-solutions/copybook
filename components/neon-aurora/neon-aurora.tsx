@@ -4,8 +4,9 @@
  * NeonAurora: the neon.com hero as a live WebGL surface — clusters of
  * thin vertical bars in green/teal/blue twinkling on black. A brand
  * background for heroes, empty workspaces, and marketing moments.
- * Static single frame under reduced motion. GLSL lives in
- * neon-aurora-shader.ts.
+ * Static single frame under reduced motion. The loop stops while the
+ * canvas is off-screen or the tab is hidden. Light mode maps the palette
+ * in the shader. GLSL lives in neon-aurora-shader.ts.
  */
 
 import { useEffect, useRef } from "react";
@@ -34,6 +35,11 @@ export type NeonAuroraProps = Omit<ComponentProps<"canvas">, "children"> & {
   whiteFlare?: number;
   /** Bar palette, mixed per bar: [deep, primary, accent]. */
   colors?: [string, string, string];
+  /**
+   * Fades the field to transparent inside an ellipse, in CSS pixels from
+   * the canvas's top-centre. Omit for an opaque field.
+   */
+  vignette?: { centerY: number; radiusX: number; radiusY: number };
 };
 
 /**
@@ -47,6 +53,20 @@ const DEFAULT_COLORS: [string, string, string] = [
   "#0e5f45",
   "#00e599",
   "#3b82f6",
+];
+
+/** Canvas pixels per CSS pixel. The field is soft, so 1 costs nothing visible. */
+const MAX_DPR = 1;
+
+const IDENTITY_TONE = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+
+/**
+ * CSS `hue-rotate(180deg)` as a colour matrix, column-major for GLSL. Light
+ * mode applies it and then inverts, the way the page used to filter the
+ * canvas.
+ */
+const LIGHT_TONE = [
+  -0.574, 0.426, 0.426, 1.43, 0.43, 1.43, 0.144, 0.144, -0.856,
 ];
 
 const parseColor = (css: string): [number, number, number] => {
@@ -106,6 +126,7 @@ export const NeonAurora = ({
   intensity = 2,
   speed = 0.7,
   thickness = 0,
+  vignette,
   whiteFlare = 0.6,
   ...props
 }: NeonAuroraProps) => {
@@ -120,7 +141,10 @@ export const NeonAurora = ({
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    const gl = canvas?.getContext("webgl", { alpha: false });
+    const gl = canvas?.getContext("webgl", {
+      alpha: true,
+      premultipliedAlpha: true,
+    });
 
     if (!(canvas && gl)) {
       return;
@@ -177,6 +201,10 @@ export const NeonAurora = ({
     const uFlare = gl.getUniformLocation(program, "u_flare");
     const uThickness = gl.getUniformLocation(program, "u_thickness");
     const uWhiteFlare = gl.getUniformLocation(program, "u_white_flare");
+    const uTone = gl.getUniformLocation(program, "u_tone");
+    const uInvert = gl.getUniformLocation(program, "u_invert");
+    const uMasked = gl.getUniformLocation(program, "u_masked");
+    const uEllipse = gl.getUniformLocation(program, "u_ellipse");
 
     const targets: Record<string, number> = {
       blur,
@@ -208,6 +236,13 @@ export const NeonAurora = ({
       gl.uniform1f(uGlare, smoothed.glare ?? glare);
     };
 
+    /** Light mode maps the palette in the shader; dark mode leaves it alone. */
+    const applyTheme = () => {
+      const dark = document.documentElement.classList.contains("dark");
+      gl.uniformMatrix3fv(uTone, false, dark ? IDENTITY_TONE : LIGHT_TONE);
+      gl.uniform1f(uInvert, dark ? 0 : 1);
+    };
+
     for (const [name, css] of [
       ["u_color1", deep],
       ["u_color2", primary],
@@ -217,11 +252,14 @@ export const NeonAurora = ({
       gl.uniform3f(gl.getUniformLocation(program, name), r, g, b);
     }
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = MAX_DPR;
     let frame = 0;
+    let running = false;
+    let inView = false;
     let staticFrame = false;
 
     const renderStatic = () => {
+      applyTheme();
       applyUniforms(1);
       gl.uniform1f(uTime, 7);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -238,37 +276,27 @@ export const NeonAurora = ({
       }
 
       gl.uniform2f(uResolution, canvas.width, canvas.height);
-    };
 
-    const observer = new ResizeObserver(() => {
-      resize();
-
-      if (staticFrame) {
-        renderStatic();
+      if (vignette) {
+        // GL's origin is the bottom-left corner; the vignette is measured from the top.
+        gl.uniform1f(uMasked, 1);
+        gl.uniform4f(
+          uEllipse,
+          canvas.width / 2,
+          canvas.height - vignette.centerY * dpr,
+          vignette.radiusX * dpr,
+          vignette.radiusY * dpr
+        );
+      } else {
+        gl.uniform1f(uMasked, 0);
       }
-    });
-    observer.observe(canvas);
-    resize();
-
-    const dispose = () => {
-      observer.disconnect();
-      gl.deleteBuffer(quad);
-      gl.deleteProgram(program);
-      gl.deleteShader(vertex);
-      gl.deleteShader(fragment);
     };
 
     const draw = (now: number) => {
       const last = lastFrameRef.current ?? now;
       lastFrameRef.current = now;
-      // Skip GL work while hidden (e.g. behind a docs Code overlay's
-      // visibility:hidden panel) — keep the loop alive, drop the cost.
-      if (!(canvas.checkVisibility?.() ?? true)) {
-        frame = requestAnimationFrame(draw);
-        return;
-      }
-
       const dt = (now - last) / 1000;
+      applyTheme();
       applyUniforms(1 - Math.exp(-dt / SMOOTH_TAU));
       phaseRef.current += dt * (smoothed.speed ?? speed);
       gl.uniform1f(uTime, phaseRef.current);
@@ -276,7 +304,52 @@ export const NeonAurora = ({
       frame = requestAnimationFrame(draw);
     };
 
+    // The loop runs only while the canvas is on screen and the tab is visible.
+    const stop = () => {
+      running = false;
+      cancelAnimationFrame(frame);
+    };
+    const start = () => {
+      if (running || !inView || document.hidden) {
+        return;
+      }
+      running = true;
+      // Restart the clock, so the field resumes where it stopped.
+      lastFrameRef.current = null;
+      frame = requestAnimationFrame(draw);
+    };
+
+    const resizeObserver = new ResizeObserver(() => {
+      resize();
+
+      if (staticFrame) {
+        renderStatic();
+      }
+    });
+    resizeObserver.observe(canvas);
+    resize();
+
+    // Theme changes repaint the still frame; the live loop picks them up.
+    const themeObserver = new MutationObserver(() => {
+      if (staticFrame) {
+        renderStatic();
+      }
+    });
+    themeObserver.observe(document.documentElement, {
+      attributeFilter: ["class"],
+      attributes: true,
+    });
+
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const dispose = () => {
+      stop();
+      resizeObserver.disconnect();
+      themeObserver.disconnect();
+      gl.deleteBuffer(quad);
+      gl.deleteProgram(program);
+      gl.deleteShader(vertex);
+      gl.deleteShader(fragment);
+    };
 
     if (reduced.matches || speed === 0) {
       staticFrame = true;
@@ -285,10 +358,28 @@ export const NeonAurora = ({
       return dispose;
     }
 
-    frame = requestAnimationFrame(draw);
+    const intersectionObserver = new IntersectionObserver(([entry]) => {
+      inView = entry?.isIntersecting ?? false;
+      if (inView) {
+        start();
+      } else {
+        stop();
+      }
+    });
+    intersectionObserver.observe(canvas);
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        stop();
+      } else {
+        start();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
-      cancelAnimationFrame(frame);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      intersectionObserver.disconnect();
       dispose();
     };
   }, [
@@ -302,6 +393,7 @@ export const NeonAurora = ({
     primary,
     speed,
     thickness,
+    vignette,
     whiteFlare,
   ]);
 
