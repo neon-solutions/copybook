@@ -1,6 +1,6 @@
 import { RootProvider } from "fumadocs-ui/provider/next";
 import type { Metadata, Viewport } from "next";
-import { Geist_Mono, Nunito_Sans, Outfit } from "next/font/google";
+import { Geist_Mono, Outfit } from "next/font/google";
 import type { ReactNode } from "react";
 
 import "./globals.css";
@@ -8,14 +8,17 @@ import { ThemeHotkey } from "@/components/theme-hotkey";
 import { siteConfig } from "@/lib/shared";
 import { cn } from "@/lib/utils";
 
-const nunitoSansHeading = Nunito_Sans({
+// Outfit is the docs and 404 body face. It isn't preloaded, so the landing
+// page, which sets its own face, never downloads it.
+const outfit = Outfit({
+  display: "swap",
+  preload: false,
   subsets: ["latin"],
-  variable: "--font-heading",
+  variable: "--font-sans",
 });
 
-const outfit = Outfit({ subsets: ["latin"], variable: "--font-sans" });
-
 const fontMono = Geist_Mono({
+  display: "swap",
   subsets: ["latin"],
   variable: "--font-mono",
 });
@@ -57,8 +60,7 @@ const RootLayout = ({ children }: Readonly<{ children: ReactNode }>) => (
       "antialiased",
       fontMono.variable,
       "font-sans",
-      outfit.variable,
-      nunitoSansHeading.variable
+      outfit.variable
     )}
     lang="en"
     suppressHydrationWarning
