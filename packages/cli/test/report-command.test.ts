@@ -50,6 +50,9 @@ describe("copybook report", () => {
     const git = (...args: string[]) =>
       execFileSync("git", args, { cwd: root, stdio: "pipe" });
     git("init", "-q");
+    // Common git settings that change diff headers must not hide the diffs.
+    git("config", "diff.mnemonicPrefix", "true");
+    git("config", "diff.noprefix", "true");
     const base = await run(["snapshot"], root);
     expect(base.code).toBe(0);
     git("add", "-A");
