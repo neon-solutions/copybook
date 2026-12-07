@@ -10,7 +10,7 @@ import {
   writeJson,
 } from "./output";
 import type { CliContext } from "./output";
-import { createProgram } from "./program";
+import { createProgramFor } from "./program-lazy";
 
 const report = (error: unknown, json: boolean) => {
   if (json) {
@@ -36,7 +36,7 @@ export const runCli = async (
 ): Promise<number> => {
   const json = args.includes("--json");
   configureCli({ ...defaultContext(), ...context }, { json });
-  const program = createProgram({ json });
+  const program = await createProgramFor(args, { json });
   try {
     await program.parseAsync([...args], { from: "user" });
     return currentExitCode();
