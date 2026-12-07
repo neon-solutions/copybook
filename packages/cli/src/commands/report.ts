@@ -38,7 +38,19 @@ const snapshotDiffs = async (
   }
   const result = await run(
     "git",
-    ["diff", "--no-color", "--relative", base, "--", ...files],
+    [
+      "diff",
+      "--no-color",
+      "--no-ext-diff",
+      // FILE_HEADER splits on a/ and b/, whatever diff.mnemonicPrefix,
+      // diff.noprefix, or diff.srcPrefix say in the user's git config.
+      "--src-prefix=a/",
+      "--dst-prefix=b/",
+      "--relative",
+      base,
+      "--",
+      ...files,
+    ],
     { cwd: root, maxBuffer: 64 * 1024 * 1024 }
   ).catch(() => null);
   const output = result?.stdout ?? "";
