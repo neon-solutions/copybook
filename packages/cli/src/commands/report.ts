@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import path from "node:path";
 import { promisify } from "node:util";
 
 import type { Command } from "commander";
@@ -20,12 +21,34 @@ interface ReportOptions {
 
 const run = promisify(execFile);
 
-const snapshotDiff = async (root: string, base: string, file: string) => {
-  const result = await run("git", ["diff", "--no-color", base, "--", file], {
-    cwd: root,
-    maxBuffer: 16 * 1024 * 1024,
-  }).catch(() => null);
-  return result?.stdout ?? "";
+const FILE_HEADER = /^diff --git a\/(?<file>.+?) b\//mu;
+
+/**
+ * Each file's diff against `base`, from one `git diff` for all of them.
+ * Paths are relative to `root`.
+ */
+const snapshotDiffs = async (
+  root: string,
+  base: string,
+  files: readonly string[]
+) => {
+  const diffs = new Map<string, string>();
+  if (files.length === 0) {
+    return diffs;
+  }
+  const result = await run(
+    "git",
+    ["diff", "--no-color", "--relative", base, "--", ...files],
+    { cwd: root, maxBuffer: 64 * 1024 * 1024 }
+  ).catch(() => null);
+  const output = result?.stdout ?? "";
+  for (const section of output.split(/^(?=diff --git )/mu)) {
+    const file = FILE_HEADER.exec(section)?.groups?.file;
+    if (file) {
+      diffs.set(file, section);
+    }
+  }
+  return diffs;
 };
 
 const readLatest = async (root: string) => {
@@ -53,26 +76,30 @@ export const registerReport = (program: Command) =>
       const embeds = new Map(
         snapshots.map((snapshot) => [snapshot.id, snapshot.embeds])
       );
-      const [usage, { evals, tests }, removed, diffs] = await Promise.all([
-        findUsages(project, embeds),
-        readLatest(root),
-        removedSince(project, options.base),
-        Promise.all(
-          entries.map(async (entry) => [
-            entry.id,
-            await snapshotDiff(
-              root,
-              options.base,
-              snapshotFile(project.config, snapshots, entry.id)
-            ),
-          ])
-        ),
-      ]);
+      const fileOf = (id: string) =>
+        path
+          .relative(root, snapshotFile(project.config, snapshots, id))
+          .split(path.sep)
+          .join("/");
+      const files = entries.map((entry) => fileOf(entry.id));
+      const [usage, { evals, tests }, removed, diffsByFile] = await Promise.all(
+        [
+          findUsages(project, embeds),
+          readLatest(root),
+          removedSince(project, options.base),
+          snapshotDiffs(root, options.base, files),
+        ]
+      );
 
       write(
         buildReport({
           base: options.base,
-          diffs: Object.fromEntries(diffs),
+          diffs: Object.fromEntries(
+            entries.map((entry) => [
+              entry.id,
+              diffsByFile.get(fileOf(entry.id)) ?? "",
+            ])
+          ),
           entries,
           evals,
           removed,
