@@ -168,6 +168,12 @@ const prefersMarkdown = (request: IncomingMessage) => {
   return markdown !== -1 && (html === -1 || markdown < html);
 };
 
+/** Studio's built files, read once: they don't change while it runs. */
+const staticFiles = new Map<string, Promise<Buffer>>();
+
+/** Vite names built assets by content hash, so they can be cached for good. */
+const HASHED_ASSET = /-[\w-]{8,}\.(?:css|js|woff2?)$/u;
+
 const serveStatic = async (
   staticDir: string,
   pathname: string,
@@ -180,12 +186,20 @@ const serveStatic = async (
       ? requested
       : path.join(staticDir, "index.html");
   try {
-    const content = await readFile(file);
+    let content = staticFiles.get(file);
+    if (!content) {
+      content = readFile(file);
+      staticFiles.set(file, content);
+      content.catch(() => staticFiles.delete(file));
+    }
     response.writeHead(200, {
+      "Cache-Control": HASHED_ASSET.test(file)
+        ? "public, max-age=31536000, immutable"
+        : "no-cache",
       "Content-Type":
         CONTENT_TYPES[path.extname(file)] ?? "application/octet-stream",
     });
-    response.end(content);
+    response.end(await content);
   } catch {
     response.writeHead(404);
     response.end("Studio UI not found. Build @copybook/studio first.");

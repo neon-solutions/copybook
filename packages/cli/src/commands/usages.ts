@@ -21,7 +21,7 @@ export const registerUsages = (program: Command) =>
     .option("-c, --config <path>", "the config file")
     .action(async (options: UsagesOptions) => {
       const project = await loadProject(cwd(), options);
-      const { snapshots } = buildSnapshots(project);
+      const { snapshots } = buildSnapshots(project, { determinism: false });
       const report = await findUsages(project, embedsOf(snapshots));
       if (!report) {
         throw new CopybookError(

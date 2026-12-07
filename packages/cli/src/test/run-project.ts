@@ -46,7 +46,7 @@ export const runProjectTests = async (
 
   let { definitions } = project;
   if (options.changed) {
-    const { snapshots } = buildSnapshots(project);
+    const { snapshots } = buildSnapshots(project, { determinism: false });
     const ids = new Set(
       await changedIds(project, snapshots, options.base ?? "HEAD")
     );

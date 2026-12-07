@@ -44,7 +44,7 @@ export const registerReport = (program: Command) =>
     .action(async (options: ReportOptions) => {
       const project = await loadProject(cwd(), options);
       const { root } = project.config;
-      const { snapshots } = buildSnapshots(project);
+      const { snapshots } = buildSnapshots(project, { determinism: false });
       const ids = new Set(await changedIds(project, snapshots, options.base));
       const entries = buildManifest(
         project.definitions,

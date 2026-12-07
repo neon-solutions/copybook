@@ -1,13 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { build } from "esbuild";
-import type { Plugin } from "esbuild";
+import type { Metafile, Plugin } from "esbuild";
 
 import { CopybookError } from "./errors";
+import { VERSION } from "./meta";
 
 interface BundleOptions {
   /** The entry module's source. */
@@ -46,6 +46,78 @@ const stubPlugin = (stubs: readonly string[]): Plugin => ({
   },
 });
 
+/** A file's identity for the cache: an edit changes its mtime or size. */
+interface Stamp {
+  mtimeMs: number;
+  path: string;
+  size: number;
+}
+
+/** The last build of one bundle, so an unchanged project skips esbuild. */
+interface Manifest {
+  /** Every input file, and each input's directory, which changes when a file is added there. */
+  inputs: Stamp[];
+  key: string;
+  output: string;
+}
+
+const cacheDirOf = (root: string) =>
+  path.join(root, "node_modules", ".cache", "copybook");
+
+const stampOf = async (file: string): Promise<Stamp | undefined> => {
+  try {
+    const info = await stat(file);
+    return { mtimeMs: info.mtimeMs, path: file, size: info.size };
+  } catch {
+    return undefined;
+  }
+};
+
+/** The files esbuild read, and their directories, from its metafile. */
+const stampInputs = async (metafile: Metafile, root: string) => {
+  const files = Object.keys(metafile.inputs)
+    .filter((input) => !input.includes(":") && input !== "<stdin>")
+    .map((input) => path.resolve(root, input));
+  const paths = [
+    ...new Set([...files, ...files.map((file) => path.dirname(file))]),
+  ];
+  const stamps = await Promise.all(paths.map(stampOf));
+  return stamps.filter((stamp): stamp is Stamp => stamp !== undefined);
+};
+
+/** The manifest, or null when there's none or it can't be read. */
+const readManifest = async (file: string): Promise<Manifest | null> => {
+  try {
+    return JSON.parse(await readFile(file, "utf-8")) as Manifest;
+  } catch {
+    return null;
+  }
+};
+
+/** The cached bundle, when none of its inputs changed since it was built. */
+const cachedBundle = async (manifestFile: string, key: string) => {
+  const manifest = await readManifest(manifestFile);
+  if (manifest?.key !== key || !existsSync(manifest.output)) {
+    return;
+  }
+  const current = await Promise.all(
+    manifest.inputs.map((input) => stampOf(input.path))
+  );
+  const unchanged = manifest.inputs.every(
+    (input, index) =>
+      current[index]?.mtimeMs === input.mtimeMs &&
+      current[index]?.size === input.size
+  );
+  return unchanged ? manifest.output : undefined;
+};
+
+/** Writes `contents` so it only ever appears complete, as other processes may read it. */
+const writeAtomic = async (file: string, contents: string | Uint8Array) => {
+  const partial = `${file}.${process.pid}-${randomBytes(4).toString("hex")}`;
+  await writeFile(partial, contents);
+  await rename(partial, file);
+};
+
 /** Dependencies stay external and resolve from the project's node_modules. */
 const bundleAndImportUnchecked = async ({
   contents,
@@ -55,11 +127,37 @@ const bundleAndImportUnchecked = async ({
   tsconfig,
 }: BundleOptions): Promise<Record<string, unknown>> => {
   const tsconfigPath = path.resolve(root, tsconfig ?? "tsconfig.json");
+  const hasTsconfig = existsSync(tsconfigPath);
+  const cacheDir = cacheDirOf(root);
+  const manifestFile = path.join(cacheDir, `${name}.manifest.json`);
+  // What the build depends on besides its input files.
+  const key = createHash("sha256")
+    .update(
+      JSON.stringify([
+        VERSION,
+        contents,
+        stubs,
+        hasTsconfig ? tsconfigPath : null,
+      ])
+    )
+    .digest("hex");
+  const cached = await cachedBundle(manifestFile, key);
+  if (cached) {
+    return (await import(pathToFileURL(cached).href)) as Record<
+      string,
+      unknown
+    >;
+  }
+
+  // esbuild starts a native service, so it loads only when a build is needed.
+  const { build } = await import("esbuild");
   const result = await build({
+    absWorkingDir: root,
     bundle: true,
     format: "esm",
     loader: { ".css": "empty", ".scss": "empty", ".svg": "empty" },
     logLevel: "silent",
+    metafile: true,
     packages: "external",
     platform: "node",
     plugins: [stubPlugin(stubs)],
@@ -72,7 +170,7 @@ const bundleAndImportUnchecked = async ({
     },
     target: "node22",
     write: false,
-    ...(existsSync(tsconfigPath) ? { tsconfig: tsconfigPath } : {}),
+    ...(hasTsconfig ? { tsconfig: tsconfigPath } : {}),
   });
 
   const [output] = result.outputFiles;
@@ -82,16 +180,21 @@ const bundleAndImportUnchecked = async ({
   // The bundle lives inside the project so bare imports resolve from its
   // node_modules. The hash keeps Node's module cache from serving old code.
   const hash = createHash("sha256").update(output.contents).digest("hex");
-  const cacheDir = path.join(root, "node_modules", ".cache", "copybook");
   const file = path.join(cacheDir, `${name}-${hash.slice(0, 12)}.mjs`);
-  // Another process may load the same project at once, so the file only
-  // appears complete: write it next to the target, then rename it over.
+  await mkdir(cacheDir, { recursive: true });
   if (!existsSync(file)) {
-    await mkdir(cacheDir, { recursive: true });
-    const partial = `${file}.${process.pid}-${randomBytes(4).toString("hex")}`;
-    await writeFile(partial, output.contents);
-    await rename(partial, file);
+    await writeAtomic(file, output.contents);
   }
+  const inputs = [
+    ...(await stampInputs(result.metafile, root)),
+    ...(hasTsconfig ? [await stampOf(tsconfigPath)] : []),
+  ].filter((stamp): stamp is Stamp => stamp !== undefined);
+  await writeAtomic(
+    manifestFile,
+    JSON.stringify({ inputs, key, output: file } satisfies Manifest)
+  ).catch(() => {
+    // Without a manifest the next run just builds again.
+  });
   return (await import(pathToFileURL(file).href)) as Record<string, unknown>;
 };
 

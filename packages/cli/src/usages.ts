@@ -2,7 +2,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
-import { parseSync } from "oxc-parser";
+import type { parseSync, Visitor } from "oxc-parser";
 import { ResolverFactory } from "oxc-resolver";
 import { glob } from "tinyglobby";
 
@@ -11,6 +11,7 @@ import type { Project } from "./load";
 import { mdxEsm } from "./mdx";
 import { moduleUses, NAMESPACE } from "./module-uses";
 import type { ModuleUse } from "./module-uses";
+import { hashSource, openUsageCache } from "./usage-cache";
 
 export interface UsageReport {
   /** Definition id → product files that import it, relative to the config. */
@@ -136,11 +137,17 @@ const idsFor = (
  * count), `require()` calls, and dynamic `import()`s. An MDX file's imports
  * are those in its ESM blocks.
  */
-const importsOf = (file: string, source: string): ModuleUse[] => {
+/** The parts of oxc-parser the scan uses, loaded on first need. */
+interface Oxc {
+  parseSync: typeof parseSync;
+  Visitor: typeof Visitor;
+}
+
+const importsOf = (oxc: Oxc, file: string, source: string): ModuleUse[] => {
   const { module, program } =
     path.extname(file) === MDX
-      ? parseSync(file, mdxEsm(source), { lang: "tsx" })
-      : parseSync(file, source);
+      ? oxc.parseSync(file, mdxEsm(source), { lang: "tsx" })
+      : oxc.parseSync(file, source);
   const statements = module.staticImports.map((statement) => ({
     names: statement.entries
       .filter((entry) => !entry.isType)
@@ -153,7 +160,7 @@ const importsOf = (file: string, source: string): ModuleUse[] => {
       }),
     request: statement.moduleRequest.value,
   }));
-  return [...statements, ...moduleUses(program)];
+  return [...statements, ...moduleUses(program, oxc.Visitor)];
 };
 
 /**
@@ -198,6 +205,21 @@ export const findUsages = async (
   const sources = await Promise.all(
     files.map((file) => readFile(file, "utf-8"))
   );
+  const cache = await openUsageCache(config.root);
+  // The parser is a native addon; load it only when a file changed.
+  let oxc: Oxc | undefined;
+  const usesOf = async (file: string, source: string) => {
+    const relative = path.relative(config.root, file);
+    const hash = hashSource(source);
+    const cached = cache.get(relative, hash);
+    if (cached) {
+      return cached;
+    }
+    oxc ??= await import("oxc-parser");
+    const uses = importsOf(oxc, file, source);
+    cache.set(relative, hash, uses);
+    return uses;
+  };
   for (const [index, file] of files.entries()) {
     const source = sources[index] ?? "";
     for (const id of urlsIn?.(source) ?? []) {
@@ -207,7 +229,9 @@ export const findUsages = async (
     if (extension !== MDX && !EXTENSIONS.includes(extension)) {
       continue;
     }
-    for (const use of importsOf(file, source)) {
+    // Files are handled in order, and a cache hit is instant.
+    // oxlint-disable-next-line no-await-in-loop
+    for (const use of await usesOf(file, source)) {
       const target = resolver.resolveFileSync(file, use.request).path;
       const byName = target ? exportsByFile.get(target) : undefined;
       for (const id of byName ? idsFor(byName, use.names) : []) {
@@ -216,6 +240,7 @@ export const findUsages = async (
     }
   }
 
+  await cache.save();
   const ids = project.definitions.map(({ definition }) => definition.id);
   const used = reachable(usages.keys(), embeds);
   return {

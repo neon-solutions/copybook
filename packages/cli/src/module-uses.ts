@@ -1,5 +1,10 @@
-import { Visitor } from "oxc-parser";
-import type { Argument, BindingPattern, Expression, Program } from "oxc-parser";
+import type {
+  Argument,
+  BindingPattern,
+  Expression,
+  Program,
+  Visitor,
+} from "oxc-parser";
 
 /** Imports every export of a module. */
 export const NAMESPACE = "*";
@@ -50,12 +55,16 @@ const patternNames = (pattern: BindingPattern): string[] => {
  * a parsed file. `const { a } = require("x")` and `require("x").a` take `a`.
  * Anything else takes the whole module.
  */
-export const moduleUses = (program: Program): ModuleUse[] => {
+export const moduleUses = (
+  program: Program,
+  /** oxc's `Visitor`, passed in so the parser loads only when needed. */
+  VisitorClass: typeof Visitor
+): ModuleUse[] => {
   const uses: ModuleUse[] = [];
   // Calls already counted through their declaration or member access.
   const counted = new Set<Expression>();
 
-  new Visitor({
+  new VisitorClass({
     CallExpression: (node) => {
       const request = requireRequest(node);
       if (request !== undefined && !counted.has(node)) {
