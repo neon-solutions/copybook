@@ -293,12 +293,6 @@
   opacity: 1;
 }
 
-@utility glass {
-  -webkit-backdrop-filter: blur(48px);
-  backdrop-filter: blur(48px);
-  background: color-mix(in oklab, var(--background) 60%, transparent);
-}
-
 /*
  * The aurora's frame. The aurora clears an ellipse around the hero copy in
  * its shader, so the bars light the edges and never sit behind the headline.
