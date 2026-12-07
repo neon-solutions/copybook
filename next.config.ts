@@ -20,6 +20,10 @@ const acceptsMarkdown = () => [
 ];
 
 const nextConfig: NextConfig = {
+  // Loads only the Phosphor icons each route imports, not the whole set.
+  experimental: {
+    optimizePackageImports: ["@phosphor-icons/react"],
+  },
   // Pages with two representations, Markdown and HTML, share a URL, so they
   // say so to caches.
   headers: () =>
