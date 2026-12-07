@@ -1,6 +1,6 @@
 // Measures what a visitor downloads and runs on the main pages of the site:
 // JavaScript and CSS bytes, HTML size, TTFB, LCP, long tasks, and how often
-// requestAnimationFrame is requested while the hero is scrolled out of view.
+// WebGL draws are counted while the hero is scrolled out of view, to check the aurora pauses.
 //
 // Run it against a production build:
 //   pnpm build && pnpm start --port 3201
@@ -36,12 +36,20 @@ const OBSERVE_INIT = `
       window.__perf.lcp = entry.startTime;
     }
   }).observe({ type: "largest-contentful-paint", buffered: true });
+  // WebGL draws come only from the aurora, unlike requestAnimationFrame,
+  // which React and other libraries call too.
   window.__rafCalls = 0;
-  const nativeRaf = window.requestAnimationFrame.bind(window);
-  window.requestAnimationFrame = (callback) => {
-    window.__rafCalls += 1;
-    return nativeRaf(callback);
-  };
+  for (const Context of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) {
+    for (const method of ["drawArrays", "drawElements"]) {
+      const native = Context?.prototype[method];
+      if (native) {
+        Context.prototype[method] = function (...args) {
+          window.__rafCalls += 1;
+          return native.apply(this, args);
+        };
+      }
+    }
+  }
 `;
 
 const loadChromium = async () => {
@@ -72,6 +80,9 @@ const scrollHeroOutOfView = (page) =>
       window.scrollTo(0, document.documentElement.scrollHeight);
       return false;
     }
+    // The landing page is short, so add room below it to scroll the hero
+    // fully out of view.
+    document.body.style.paddingBottom = `${window.innerHeight * 3}px`;
     const bottom = canvas.getBoundingClientRect().bottom + window.scrollY;
     window.scrollTo(0, bottom + 16);
     return true;
@@ -136,6 +147,10 @@ const measurePage = async (browser, base, path) => {
   await context.close();
 
   return {
+    auroraDrawsOffscreen2s: {
+      canvasFound: hasCanvas,
+      count: rafOffscreen,
+    },
     css: {
       decodedKiB: toKib(sum(cssSizes, "decoded")),
       encodedKiB: toKib(sum(cssSizes, "encoded")),
@@ -152,10 +167,6 @@ const measurePage = async (browser, base, path) => {
     },
     lcpMs: Math.round(perf.lcp),
     longTasks: { count: perf.longTasks, totalMs: Math.round(perf.longTaskMs) },
-    rafCallsOffscreen2s: {
-      canvasFound: hasCanvas,
-      count: rafOffscreen,
-    },
     ttfbMs: timing ? Math.round(timing.responseStart) : null,
   };
 };
