@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+
 import { GitHubStars } from "@/components/github-stars";
 import { Button } from "@/components/ui/button";
 import { getStargazersCount } from "@/lib/github";
@@ -13,29 +15,32 @@ const GitHubMark = () => (
   </svg>
 );
 
-/** The repository link with its star count, or a plain link without one. */
-export const GitHubLink = async () => {
+/** The repository link without a star count: the fallback, and the answer when GitHub doesn't reply. */
+const PlainGitHubLink = () => (
+  <Button
+    aria-label="Copybook on GitHub"
+    nativeButton={false}
+    render={
+      <a
+        aria-label="Copybook on GitHub"
+        href={githubUrl}
+        rel="noopener noreferrer"
+        target="_blank"
+      />
+    }
+    size="icon-sm"
+    variant="ghost"
+  >
+    <GitHubMark />
+  </Button>
+);
+
+/** Waits for GitHub's star count, then swaps the plain link for one with it. */
+const GitHubStarCount = async () => {
   const count = await getStargazersCount();
 
   if (count === null) {
-    return (
-      <Button
-        aria-label="Copybook on GitHub"
-        nativeButton={false}
-        render={
-          <a
-            aria-label="Copybook on GitHub"
-            href={githubUrl}
-            rel="noopener noreferrer"
-            target="_blank"
-          />
-        }
-        size="icon-sm"
-        variant="ghost"
-      >
-        <GitHubMark />
-      </Button>
-    );
+    return <PlainGitHubLink />;
   }
 
   return (
@@ -45,3 +50,10 @@ export const GitHubLink = async () => {
     />
   );
 };
+
+/** The repository link with its star count, streamed in after the page. */
+export const GitHubLink = () => (
+  <Suspense fallback={<PlainGitHubLink />}>
+    <GitHubStarCount />
+  </Suspense>
+);

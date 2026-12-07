@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 
 import { DownloadsChart } from "@/components/stats/downloads-chart";
 import { getStargazersCount } from "@/lib/github";
@@ -82,11 +83,14 @@ const SectionHeading = ({
   </div>
 );
 
+/** GitHub's star count streams in its own tile, so npm doesn't wait on it. */
+const StarsTile = async () => {
+  const stars = await getStargazersCount();
+  return <StatTile label="Stars" title={exact(stars)} value={compact(stars)} />;
+};
+
 const StatsPage = async () => {
-  const [stats, stars] = await Promise.all([
-    getNpmStats(),
-    getStargazersCount(),
-  ]);
+  const stats = await getNpmStats();
   const [core] = stats?.packages ?? [];
 
   return (
@@ -136,11 +140,9 @@ const StatsPage = async () => {
                 label="Components"
                 value={EXACT.format(registryItemCount)}
               />
-              <StatTile
-                label="Stars"
-                title={exact(stars)}
-                value={compact(stars)}
-              />
+              <Suspense fallback={<StatTile label="Stars" value="—" />}>
+                <StarsTile />
+              </Suspense>
             </dl>
           </section>
 

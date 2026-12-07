@@ -7,7 +7,11 @@ import { SiteNav } from "@/components/landing/site-nav";
 import { homeJsonLd } from "@/lib/seo";
 import { cn } from "@/lib/utils";
 
-const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
+const inter = Inter({
+  display: "swap",
+  subsets: ["latin"],
+  variable: "--font-inter",
+});
 
 /** The landing page follows the same light or dark theme as the docs. */
 const HomeLayout = ({ children }: Readonly<{ children: ReactNode }>) => (
