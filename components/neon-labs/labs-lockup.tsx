@@ -57,7 +57,6 @@ export const NeonLabsLockup = ({
           anchor={lockup}
           current={current}
           fullWidth={fullWidthMenu}
-          homeHref={homeHref}
           hoverProps={menu.hoverProps}
           onOpenChange={menu.handleOpenChange}
           open={menu.open}

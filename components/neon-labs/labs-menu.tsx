@@ -2,7 +2,6 @@
 
 import { Menu } from "@base-ui/react/menu";
 import { ArrowUpRightIcon, CaretDownIcon } from "@phosphor-icons/react";
-import Link from "next/link";
 import type { PointerEventHandler, RefObject } from "react";
 
 import { NEON_LABS, NEON_LABS_PROJECTS } from "@/components/neon-labs/projects";
@@ -29,26 +28,20 @@ const panelClass =
   "bg-background text-foreground border-border relative w-(--anchor-width) border-b after:bg-background/60 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-screen after:content-[''] data-ending-style:-translate-y-1 data-starting-style:-translate-y-1";
 
 const ProjectLink = ({
-  homeHref,
-  isCurrent,
   layout,
   project,
 }: {
-  homeHref: string;
-  isCurrent: boolean;
   layout: "panel" | "popover";
   project: LabsProject;
 }) => {
   const isPanel = layout === "panel";
   return (
     <Menu.LinkItem
-      aria-current={isCurrent ? "page" : undefined}
       className={cn(itemClass, isPanel && "px-3 py-3 sm:w-64 xl:w-80")}
       closeOnClick
+      href={project.href}
       label={project.name}
-      {...(isCurrent
-        ? { render: <Link href={homeHref} /> }
-        : { href: project.href, ...externalProps })}
+      {...externalProps}
     >
       <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center">
         {project.mark("size-5")}
@@ -61,16 +54,10 @@ const ProjectLink = ({
           )}
         >
           {project.name}
-          {isCurrent ? (
-            <span className="bg-muted text-muted-foreground rounded-sm px-1.5 py-px text-xs font-normal">
-              Current
-            </span>
-          ) : (
-            <ArrowUpRightIcon
-              aria-hidden="true"
-              className="text-muted-foreground size-3"
-            />
-          )}
+          <ArrowUpRightIcon
+            aria-hidden="true"
+            className="text-muted-foreground size-3"
+          />
         </span>
         <span
           className={cn(
@@ -85,12 +72,14 @@ const ProjectLink = ({
   );
 };
 
-/** The chevron and the list of Neon Labs projects it opens. */
+/**
+ * The chevron and the list of Neon Labs projects it opens, leaving out the
+ * site you are on.
+ */
 export const LabsMenu = ({
   anchor,
   current,
   fullWidth,
-  homeHref,
   hoverProps,
   onOpenChange,
   open,
@@ -101,7 +90,6 @@ export const LabsMenu = ({
   current: LabsProjectId;
   /** Spans the header the lockup sits in instead of hanging under it. */
   fullWidth: boolean;
-  homeHref: string;
   /** Keeps a hover-opened menu open while the pointer is over it. */
   hoverProps: {
     onPointerEnter: PointerEventHandler;
@@ -113,14 +101,10 @@ export const LabsMenu = ({
   returnFocus: () => boolean;
 }) => {
   const layout = fullWidth ? "panel" : "popover";
-  const projects = NEON_LABS_PROJECTS.map((project) => (
-    <ProjectLink
-      homeHref={homeHref}
-      isCurrent={project.id === current}
-      key={project.id}
-      layout={layout}
-      project={project}
-    />
+  const projects = NEON_LABS_PROJECTS.filter(
+    (project) => project.id !== current
+  ).map((project) => (
+    <ProjectLink key={project.id} layout={layout} project={project} />
   ));
   const neonLink = (
     <Menu.LinkItem
