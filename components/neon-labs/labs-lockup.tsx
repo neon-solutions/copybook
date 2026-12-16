@@ -50,7 +50,7 @@ export const NeonLabsLockup = ({
           className="text-foreground focus-visible:ring-ring/50 flex items-center gap-2 rounded-sm whitespace-nowrap outline-none focus-visible:ring-2"
           href={homeHref}
         >
-          {project.mark("size-5")}
+          {project.mark("h-4.5 w-auto")}
           <span className="text-nav font-medium">{project.name}</span>
         </Link>
         <LabsMenu
